@@ -1,4 +1,4 @@
-name: Build Saksham Debug APK
+name: Build Cailin Debug APK
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -20,11 +20,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android SDK 35 and build tools
+      - name: Install Android SDK 35, NDK, and CMake
         run: |
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Fetch llama.cpp (b13602)
+        run: bash scripts/fetch_llama_cpp.sh
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -39,18 +42,22 @@ jobs:
           fi
           echo "OK: No hardcoded API keys found in source."
 
-      - name: Assemble Debug APK
+      - name: Run JVM Unit Tests
+        run: gradle :app:testDebugUnitTest --stacktrace --no-daemon
+
+      - name: Assemble Debug APK (with native arm64 llama.cpp)
         run: gradle :app:assembleDebug --stacktrace --no-daemon
 
       - name: Copy and verify APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk Saksham-debug.apk
-          ls -lh Saksham-debug.apk
-          echo "APK size check passed."
+          cp app/build/outputs/apk/debug/app-debug.apk Cailin-debug.apk
+          ls -lh Cailin-debug.apk
+          unzip -l Cailin-debug.apk | grep -E "libcailin_llama\.so|libvosk\.so|final\.mdl"
+          echo "APK verification passed."
 
-      - name: Upload Saksham-debug.apk artifact
+      - name: Upload Cailin-debug.apk artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Saksham-debug-apk
-          path: Saksham-debug.apk
+          name: Cailin-debug-apk
+          path: Cailin-debug.apk
           if-no-files-found: error

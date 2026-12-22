@@ -1,36 +1,39 @@
 # Cailin Voice Assistant (Android)
 
-Native Kotlin + Jetpack Compose Android voice assistant built from the complete 6-phase specification:
+Native Kotlin + Jetpack Compose + native `llama.cpp` (`arm64-v8a`) Android voice assistant with offline-first local AI, real-time voice conversation, and optional Gemini Live cloud support.
 
-- **Strict Monochrome UI:** Pure `#000000` / `#FFFFFF` / `#808080` with `1 px` hairline dividers, dark/light inverse toggle, and a 700-dot 3D Fibonacci sphere orb.
-- **Bring-Your-Own Gemini Key:** Stored strictly inside `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`). Never logged or hardcoded.
-- **Gemini Live Conversation:** Low-latency WebSocket (`models/gemini-3.1-flash-live-preview`), 16 kHz mic PCM with AEC/NS, 24 kHz low-latency playback, instant barge-in interruption, two-tone chime, 10s silence timeout, and quiet reconnects.
-- **8 Voices + Live Switching:** `Aoede`, `Charon`, `Kore` (default), `Fenrir`, `Puck`, `Leda`, `Orus`, `Zephyr` with live preview and mid-conversation `set_voice`.
-- **Offline Vosk Wake Word:** Bundled `vosk-model-small-en-us-0.15` (`app/src/main/assets/model-en-us/`) for `"hey cailin"`, `"ok cailin"`, `"cailin"` with strict single-mic-owner handoff and `PARTIAL_WAKE_LOCK`.
-- **Phone Control & Safety:** `SakshamAccessibilityService` + 16 tools (6 screen + 10 direct), SHA-256 screen signature stale checks, post-action settling, `BlockedApps.kt` (banking/payment/wallet/auth/password block), Luhn card block, confirmation gates, 25-step limit, 3-repeat stuck detector, 5s timeout, and in-memory 50-entry audit ring.
+## Core Architecture
 
-## How to Build the APK
+- **Offline Local LLM (`llama.cpp` + JNI):** Runs `Qwen2.5-0.5B-Instruct-Q4_K_M.gguf` locally on-device (`arm64-v8a`, KleidiAI + GGML CPU variants), with streaming tokens, KV-cache context shifting, configurable context window (`1024`/`2048`/`4096`) and threads (`2`/`4`/`6`), and `onTrimMemory` low-RAM handling.
+- **Consent-Only Model Storage:** Model files live in app-private storage (`filesDir/models/`) and are **never** downloaded automatically. Users tap **Download (~469 MB)** or **Import .gguf** in **Settings → Local Model**.
+- **Real-Time Offline Voice Pipeline:**
+  - `Mic → Offline SpeechRecognizer / Vosk Dictation Fallback (with VAD) → Local LLM → Sentence-Streaming Offline TTS → Speaker`
+  - Supports continuous hands-free conversation mode, natural barge-in interruption while Cailin speaks, and English / Hindi / Hinglish.
+- **Intelligent Engine Manager:** Local AI is the default offline-first engine. Automatically falls back to Local AI when internet is unavailable or cloud fails without exposing raw API errors.
+- **Preserved Cailin Features:**
+  - Strict monochrome `#000000` / `#FFFFFF` / `#808080` UI with `1 px` hairline dividers, dark/light toggle, and 700-dot 3D Fibonacci sphere orb (`idle`, `listening`, `thinking`, `speaking`, `offline`).
+  - Offline Vosk wake word (`"hey cailin"`, `"ok cailin"`, `"cailin"`) with `SakshamForegroundService` and strict single-mic-owner handoff.
+  - `SakshamAccessibilityService` + 16 phone-control tools + `BlockedApps` + Luhn + confirmation safety guards.
+  - Optional Gemini API key stored strictly inside `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`).
 
-### Option 1: GitHub Actions (No PC required)
-1. Push this folder to a new GitHub repository (`main` branch).
-   - Note: `app/src/main/assets/model-en-us/` is ~68 MB uncompressed (individual files are under GitHub's 100 MB file limit).
-2. Open the **Actions** tab → wait for **Build Cailin Debug APK** (~3–6 min).
-3. Download the **`Cailin-debug-apk`** artifact and unzip `Cailin-debug.apk`.
+## Model Installation Instructions
 
-### Option 2: PC / Android Studio
-1. Copy `~/SakshamAssistant` to your PC.
-2. Open in Android Studio (JDK 17, Android SDK 35) **or** run:
-   ```bash
-   gradle wrapper --gradle-version 8.9
-   ./gradlew :app:assembleDebug
-   cp app/build/outputs/apk/debug/app-debug.apk ./Cailin-debug.apk
-   ```
+1. Open **Cailin** → **settings** → **local model**.
+2. Tap **download (~469 mb)** (requires internet once) **or** tap **import .gguf** to select a pre-downloaded `qwen2.5-0.5b-instruct-q4_k_m.gguf` file on your device.
+3. Wait for GGUF header verification, then tap **load model** (or start voice/text chat to auto-load).
+4. *(Recommended for Hindi & offline Android STT/TTS)* Open **settings** → **offline voice** → **system tts packs** to check/install offline English (`en-IN`/`en-US`) and Hindi (`hi-IN`) voice data on your device. If Android's offline speech pack is missing, Cailin automatically falls back to the bundled offline Vosk English recognizer.
 
-## Exact First-Run Setup Order
-1. Install `Cailin-debug.apk`
-2. Allow unknown sources if prompted
-3. Open **Saksham**
-4. Open **settings** → **api key** → paste your Gemini API key → tap **test** → tap **save**
-5. Allow **microphone**, **notifications**, and **battery optimization exemption**
-6. Turn on **phone control** (on Android 13+, tap **app info** → three dots → **Allow restricted settings**, then enable **Saksham** in Accessibility)
-7. Say **"Hey Cailin"** (or tap the orb)
+## Build Instructions
+
+### Option 1: GitHub Actions (Recommended)
+1. Push to `main`.
+2. GitHub Actions automatically fetches `ggml-org/llama.cpp` (`b13602`), runs `:app:testDebugUnitTest`, compiles `arm64-v8a` native CMake/NDK binaries, and builds `Cailin-debug.apk`.
+3. Download the **`Cailin-debug-apk`** artifact from the **Actions** tab.
+
+### Option 2: Local / PC Build (JDK 17, Android SDK 35, NDK 27.2, CMake 3.22.1)
+```bash
+bash scripts/fetch_llama_cpp.sh
+gradle wrapper --gradle-version 8.9
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+cp app/build/outputs/apk/debug/app-debug.apk ./Cailin-debug.apk
+```

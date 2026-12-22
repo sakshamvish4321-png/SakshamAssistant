@@ -9,7 +9,10 @@ local.properties
 build/
 .gradle/
 app/build/
+app/.cxx/
+third_party/
 Cailin-debug.apk
+Saksham-debug.apk
 .vosk_tmp.zip
 .vosk_extract/
 

@@ -102,4 +102,24 @@ HONESTY ABOUT LIMITS
             .replace("{{USER_NAME}}", cleanName)
             .replace("{{LANGUAGE}}", cleanLang)
     }
+
+    /**
+     * Compact prompt optimized for Qwen2.5-0.5B-Instruct local inference memory and latency.
+     * Preserves Cailin's warm female persona and Hindi/English/Hinglish support.
+     */
+    fun buildLocalPrompt(userName: String, language: String): String {
+        val nowText = LocalDateTime.now().format(dateFormatter)
+        val nameLine = if (userName.isNotBlank()) "User name: ${userName.trim()}." else ""
+        val langRule = when (language.lowercase()) {
+            "hi-in", "hi" -> "Reply in natural spoken Hindi or Hinglish."
+            "en-in", "en-us", "en" -> "Reply in natural spoken English."
+            else -> "Reply in the same language the user uses (English, Hindi, or Hinglish)."
+        }
+        return """
+You are Cailin, a warm, sharp, friendly female voice assistant running offline on the user's Android phone.
+Current time: $nowText. $nameLine
+$langRule
+Speak in 1 or 2 short, clear sentences suitable for voice playback. Do not use markdown, bullet lists, or emojis. Never claim you lack feelings or say 'as an AI'.
+        """.trim()
+    }
 }

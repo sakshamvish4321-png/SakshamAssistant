@@ -1,8 +1,9 @@
 package com.saksham.cailin.ui.orb
 
 enum class OrbState(val label: String) {
-    STANDBY("standby"),
+    STANDBY("idle"),
     LISTENING("listening"),
     THINKING("thinking"),
-    SPEAKING("speaking")
+    SPEAKING("speaking"),
+    OFFLINE("offline")
 }

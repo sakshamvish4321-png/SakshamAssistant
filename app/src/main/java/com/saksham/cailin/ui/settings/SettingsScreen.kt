@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -32,18 +34,27 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.saksham.cailin.ui.theme.SakshamTextStyles
+import com.saksham.cailin.data.EngineMode
+import com.saksham.cailin.engine.EngineStatusSnapshot
+import com.saksham.cailin.llm.LocalModelLoadState
+import com.saksham.cailin.llm.ModelInstallState
 import com.saksham.cailin.ui.theme.LocalSakshamPalette
+import com.saksham.cailin.ui.theme.SakshamTextStyles
+import com.saksham.cailin.voice.SttOfflineDiagnostics
+import com.saksham.cailin.voice.TtsVoiceDiagnostics
 
 private enum class SettingsPage {
     MAIN,
+    LOCAL_MODEL,
+    OFFLINE_VOICE,
     API_KEY,
     VOICE,
     ACCESSIBILITY
 }
 
 /**
- * Full-screen monochrome settings with exactly five rows separated by 1 px hairlines.
+ * Monochrome settings screen preserving existing rows and adding Local AI,
+ * Model Manager, Offline Voice diagnostics, Engine Mode, and History clear.
  */
 @Composable
 fun SettingsScreen(
@@ -52,6 +63,20 @@ fun SettingsScreen(
     selectedVoice: String,
     wakeWordEnabled: Boolean,
     darkTheme: Boolean,
+    localAiEnabled: Boolean,
+    engineMode: EngineMode,
+    engineStatus: EngineStatusSnapshot,
+    modelInstallState: ModelInstallState,
+    modelLoadState: LocalModelLoadState,
+    runtimeInfo: String,
+    modelError: String?,
+    localContextSize: Int,
+    localThreadCount: Int,
+    voiceConversationMode: Boolean,
+    sttLanguage: String,
+    sttDiagnostics: SttOfflineDiagnostics,
+    ttsDiagnostics: TtsVoiceDiagnostics,
+    chatMessageCount: Int,
     isAccessibilityEnabled: () -> Boolean,
     onBack: () -> Unit,
     onSaveApiKey: (String) -> Unit,
@@ -61,6 +86,21 @@ fun SettingsScreen(
     onPreviewVoice: (String) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
+    onToggleLocalAi: (Boolean) -> Unit,
+    onCycleEngineMode: () -> Unit,
+    onStartModelDownload: () -> Unit,
+    onCancelModelDownload: () -> Unit,
+    onImportLocalModel: () -> Unit,
+    onLoadLocalModel: () -> Unit,
+    onUnloadLocalModel: () -> Unit,
+    onDeleteLocalModel: () -> Unit,
+    onSelectContextSize: (Int) -> Unit,
+    onSelectThreadCount: (Int) -> Unit,
+    onToggleVoiceConversation: (Boolean) -> Unit,
+    onSelectSttLanguage: (String) -> Unit,
+    onOpenSystemTtsSettings: () -> Unit,
+    onRefreshVoiceDiagnostics: () -> Unit,
+    onClearHistory: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit
 ) {
@@ -75,6 +115,7 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 phoneControlOn = isAccessibilityEnabled()
+                onRefreshVoiceDiagnostics()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -100,12 +141,13 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 24.dp)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 20.dp, bottom = 36.dp),
+                                .padding(top = 20.dp, bottom = 28.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -128,35 +170,65 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Row 1 - api key
                         SettingsRow(
-                            label = "api key",
+                            label = "local ai",
+                            value = if (localAiEnabled) "on (${engineStatus.localAiLabel.lowercase()})" else "off",
+                            hairline = hairline,
+                            onClick = { onToggleLocalAi(!localAiEnabled) }
+                        )
+                        SettingsRow(
+                            label = "ai engine",
+                            value = engineMode.label,
+                            hairline = hairline,
+                            onClick = onCycleEngineMode
+                        )
+                        SettingsRow(
+                            label = "local model",
+                            value = when (modelInstallState) {
+                                is ModelInstallState.Downloading -> "downloading ${(modelInstallState.progress * 100).toInt()}%"
+                                is ModelInstallState.Installed -> engineStatus.modelLabel.lowercase()
+                                is ModelInstallState.Verifying -> "verifying"
+                                else -> "not installed"
+                            },
+                            hairline = hairline,
+                            onClick = { page = SettingsPage.LOCAL_MODEL }
+                        )
+                        SettingsRow(
+                            label = "offline voice",
+                            value = if (voiceConversationMode) "continuous ($sttLanguage)" else "single ($sttLanguage)",
+                            hairline = hairline,
+                            onClick = { page = SettingsPage.OFFLINE_VOICE }
+                        )
+                        SettingsRow(
+                            label = "clear history",
+                            value = "$chatMessageCount msgs",
+                            hairline = hairline,
+                            onClick = onClearHistory
+                        )
+                        SettingsRow(
+                            label = "api key (cloud optional)",
                             value = maskedApiKey,
                             hairline = hairline,
                             onClick = { page = SettingsPage.API_KEY }
                         )
-                        // Row 2 - voice
                         SettingsRow(
                             label = "voice",
                             value = selectedVoice.lowercase(),
                             hairline = hairline,
                             onClick = { page = SettingsPage.VOICE }
                         )
-                        // Row 3 - wake word
                         SettingsRow(
                             label = "wake word",
                             value = if (wakeWordEnabled) "on" else "off",
                             hairline = hairline,
                             onClick = { onToggleWakeWord(!wakeWordEnabled) }
                         )
-                        // Row 4 - theme
                         SettingsRow(
                             label = "theme",
                             value = if (darkTheme) "black" else "white",
                             hairline = hairline,
                             onClick = { onToggleTheme(!darkTheme) }
                         )
-                        // Row 5 - phone control
                         SettingsRow(
                             label = "phone control",
                             value = if (phoneControlOn) "on" else "off",
@@ -169,8 +241,42 @@ fun SettingsScreen(
                                 }
                             }
                         )
-                        Spacer(modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.height(28.dp))
                     }
+                }
+
+                SettingsPage.LOCAL_MODEL -> {
+                    ModelManagerScreen(
+                        installState = modelInstallState,
+                        loadState = modelLoadState,
+                        runtimeInfo = runtimeInfo,
+                        modelError = modelError,
+                        contextSize = localContextSize,
+                        threadCount = localThreadCount,
+                        onStartDownload = onStartModelDownload,
+                        onCancelDownload = onCancelModelDownload,
+                        onImportModel = onImportLocalModel,
+                        onLoadModel = onLoadLocalModel,
+                        onUnloadModel = onUnloadLocalModel,
+                        onDeleteModel = onDeleteLocalModel,
+                        onSelectContextSize = onSelectContextSize,
+                        onSelectThreadCount = onSelectThreadCount,
+                        onBack = { page = SettingsPage.MAIN }
+                    )
+                }
+
+                SettingsPage.OFFLINE_VOICE -> {
+                    OfflineVoiceScreen(
+                        voiceConversationMode = voiceConversationMode,
+                        sttLanguage = sttLanguage,
+                        sttDiagnostics = sttDiagnostics,
+                        ttsDiagnostics = ttsDiagnostics,
+                        onToggleVoiceConversation = onToggleVoiceConversation,
+                        onSelectSttLanguage = onSelectSttLanguage,
+                        onOpenSystemTtsSettings = onOpenSystemTtsSettings,
+                        onRefresh = onRefreshVoiceDiagnostics,
+                        onBack = { page = SettingsPage.MAIN }
+                    )
                 }
 
                 SettingsPage.API_KEY -> {
@@ -229,7 +335,7 @@ private fun SettingsRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 22.dp),
+                .padding(vertical = 20.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

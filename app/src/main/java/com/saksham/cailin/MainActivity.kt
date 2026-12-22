@@ -26,16 +26,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import com.saksham.cailin.data.EngineMode
 import com.saksham.cailin.live.GeminiLiveClient
 import com.saksham.cailin.service.SakshamAccessibilityService
 import com.saksham.cailin.service.SakshamController
 import com.saksham.cailin.service.SakshamForegroundService
+import com.saksham.cailin.ui.chat.ChatScreen
 import com.saksham.cailin.ui.home.HomeScreen
 import com.saksham.cailin.ui.settings.SettingsScreen
 import com.saksham.cailin.ui.theme.SakshamTheme
 
 private enum class AppScreen {
     HOME,
+    CHAT,
     SETTINGS
 }
 
@@ -51,8 +54,17 @@ class MainActivity : ComponentActivity() {
                 SakshamForegroundService.start(this)
             }
             controller.ensureWakeWordState()
+            controller.refreshDiagnostics()
         } else {
             controller.showTransientError("microphone permission denied")
+        }
+    }
+
+    private val importGgufLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            controller.importLocalModel(uri)
         }
     }
 
@@ -67,10 +79,28 @@ class MainActivity : ComponentActivity() {
             val darkTheme by controller.preferences.darkTheme.collectAsState()
             val wakeEnabled by controller.preferences.wakeWordEnabled.collectAsState()
             val selectedVoice by controller.preferences.voice.collectAsState()
+            val localAiEnabled by controller.preferences.localAiEnabled.collectAsState()
+            val engineMode by controller.preferences.engineMode.collectAsState()
+            val localContextSize by controller.preferences.localContextSize.collectAsState()
+            val localThreadCount by controller.preferences.localThreadCount.collectAsState()
+            val voiceConvMode by controller.preferences.voiceConversationMode.collectAsState()
+            val sttLanguage by controller.preferences.sttLanguage.collectAsState()
+
             val maskedKey by controller.apiKeyStore.maskedKey.collectAsState()
             val orbState by controller.orbState.collectAsState()
             val audioLevel by controller.audioLevel.collectAsState()
             val statusText by controller.statusText.collectAsState()
+            val liveTranscript by controller.liveTranscript.collectAsState()
+            val engineStatus by controller.engineManager.status.collectAsState()
+            val modelInstallState by controller.modelManager.installState.collectAsState()
+            val modelLoadState by controller.localLlmEngine.loadState.collectAsState()
+            val runtimeInfo by controller.localLlmEngine.runtimeInfo.collectAsState()
+            val modelError by controller.localLlmEngine.lastError.collectAsState()
+            val sttDiagnostics by controller.localVoiceSession.speechRecognizer.diagnostics.collectAsState()
+            val ttsDiagnostics by controller.localVoiceSession.ttsEngine.diagnostics.collectAsState()
+            val chatMessages by controller.chatHistoryStore.messages.collectAsState()
+            val streamingReply by controller.streamingReply.collectAsState()
+            val isGeneratingText by controller.isGeneratingText.collectAsState()
             val batteryPromptShown by controller.preferences.batteryPromptShown.collectAsState()
 
             var screen by remember { mutableStateOf(AppScreen.HOME) }
@@ -102,8 +132,19 @@ class MainActivity : ComponentActivity() {
                                 orbState = orbState,
                                 audioLevel = audioLevel,
                                 statusText = statusText,
+                                liveTranscript = liveTranscript,
+                                engineStatus = engineStatus,
+                                localAiEnabled = localAiEnabled,
+                                voiceConversationMode = voiceConvMode,
                                 showBatteryPrompt = needsBatteryPrompt,
                                 onOpenSettings = { screen = AppScreen.SETTINGS },
+                                onOpenChat = { screen = AppScreen.CHAT },
+                                onToggleLocalAi = {
+                                    controller.preferences.setLocalAiEnabled(!localAiEnabled)
+                                },
+                                onToggleVoiceConversation = {
+                                    controller.preferences.setVoiceConversationMode(!voiceConvMode)
+                                },
                                 onOrbTap = {
                                     if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
                                         requestInitialPermissionsIfNeeded()
@@ -121,6 +162,25 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        AppScreen.CHAT -> {
+                            ChatScreen(
+                                messages = chatMessages,
+                                streamingReply = streamingReply,
+                                isGenerating = isGeneratingText,
+                                engineStatus = engineStatus,
+                                onSend = { text, speak ->
+                                    controller.sendTextMessage(text, speakResponse = speak)
+                                },
+                                onCancelGeneration = {
+                                    controller.localLlmEngine.cancelGeneration()
+                                },
+                                onClearHistory = {
+                                    controller.clearConversationHistory()
+                                },
+                                onBack = { screen = AppScreen.HOME }
+                            )
+                        }
+
                         AppScreen.SETTINGS -> {
                             SettingsScreen(
                                 maskedApiKey = maskedKey,
@@ -128,6 +188,20 @@ class MainActivity : ComponentActivity() {
                                 selectedVoice = selectedVoice,
                                 wakeWordEnabled = wakeEnabled,
                                 darkTheme = darkTheme,
+                                localAiEnabled = localAiEnabled,
+                                engineMode = engineMode,
+                                engineStatus = engineStatus,
+                                modelInstallState = modelInstallState,
+                                modelLoadState = modelLoadState,
+                                runtimeInfo = runtimeInfo,
+                                modelError = modelError,
+                                localContextSize = localContextSize,
+                                localThreadCount = localThreadCount,
+                                voiceConversationMode = voiceConvMode,
+                                sttLanguage = sttLanguage,
+                                sttDiagnostics = sttDiagnostics,
+                                ttsDiagnostics = ttsDiagnostics,
+                                chatMessageCount = chatMessages.size,
                                 isAccessibilityEnabled = {
                                     SakshamAccessibilityService.isEnabled(this@MainActivity)
                                 },
@@ -148,6 +222,54 @@ class MainActivity : ComponentActivity() {
                                 onToggleTheme = { isDark ->
                                     controller.preferences.setDarkTheme(isDark)
                                 },
+                                onToggleLocalAi = { enabled ->
+                                    controller.preferences.setLocalAiEnabled(enabled)
+                                },
+                                onCycleEngineMode = {
+                                    val modes = EngineMode.entries
+                                    val next = modes[(modes.indexOf(engineMode) + 1) % modes.size]
+                                    controller.preferences.setEngineMode(next)
+                                },
+                                onStartModelDownload = {
+                                    controller.modelManager.startDownloadWithUserConsent()
+                                },
+                                onCancelModelDownload = {
+                                    controller.modelManager.cancelDownload()
+                                },
+                                onImportLocalModel = {
+                                    importGgufLauncher.launch(arrayOf("*/*"))
+                                },
+                                onLoadLocalModel = {
+                                    controller.loadLocalModelNow()
+                                },
+                                onUnloadLocalModel = {
+                                    controller.unloadLocalModelNow()
+                                },
+                                onDeleteLocalModel = {
+                                    controller.deleteLocalModel()
+                                },
+                                onSelectContextSize = { size ->
+                                    controller.preferences.setLocalContextSize(size)
+                                },
+                                onSelectThreadCount = { threads ->
+                                    controller.preferences.setLocalThreadCount(threads)
+                                },
+                                onToggleVoiceConversation = { enabled ->
+                                    controller.preferences.setVoiceConversationMode(enabled)
+                                },
+                                onSelectSttLanguage = { lang ->
+                                    controller.preferences.setSttLanguage(lang)
+                                },
+                                onOpenSystemTtsSettings = {
+                                    openSystemTtsSettings()
+                                },
+                                onRefreshVoiceDiagnostics = {
+                                    controller.refreshDiagnostics()
+                                },
+                                onClearHistory = {
+                                    controller.clearConversationHistory()
+                                    controller.showTransientError("conversation history cleared")
+                                },
                                 onOpenAppInfo = { openAppInfo() },
                                 onOpenAccessibilitySettings = { openAccessibilitySettings() }
                             )
@@ -155,6 +277,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        controller.refreshDiagnostics()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::controller.isInitialized) {
+            controller.onTrimMemory(level)
         }
     }
 
@@ -200,6 +334,14 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
+        }
+    }
+
+    private fun openSystemTtsSettings() {
+        runCatching {
+            startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+        }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
         }
     }
 

@@ -71,24 +71,28 @@ fun SakshamOrb(
                     OrbState.LISTENING -> 0.42f
                     OrbState.THINKING -> 1.65f
                     OrbState.SPEAKING -> 0.55f
+                    OrbState.OFFLINE -> 0.10f
                 }
                 val targetScale = when (currentState) {
                     OrbState.STANDBY -> 1f + sin(elapsedSec * 1.4f) * 0.025f
                     OrbState.LISTENING -> 1f + smoothAudio * 0.24f
                     OrbState.THINKING -> 0.96f + sin(elapsedSec * 3.0f) * 0.02f
                     OrbState.SPEAKING -> 1f + smoothAudio * 0.30f
+                    OrbState.OFFLINE -> 1f + sin(elapsedSec * 0.9f) * 0.015f
                 }
                 val targetDotScale = when (currentState) {
                     OrbState.STANDBY -> 0.92f
                     OrbState.LISTENING -> 1.0f + smoothAudio * 0.35f
                     OrbState.THINKING -> 0.72f
                     OrbState.SPEAKING -> 1.0f + smoothAudio * 0.78f
+                    OrbState.OFFLINE -> 0.84f
                 }
                 val targetAlpha = when (currentState) {
                     OrbState.STANDBY -> 0.42f
                     OrbState.LISTENING -> 0.92f
                     OrbState.THINKING -> 0.85f
                     OrbState.SPEAKING -> 1.0f
+                    OrbState.OFFLINE -> 0.34f
                 }
 
                 angleY += rotSpeedY * dt

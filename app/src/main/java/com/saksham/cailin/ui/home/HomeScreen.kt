@@ -31,15 +31,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.saksham.cailin.ui.orb.SakshamOrb
+import com.saksham.cailin.engine.EngineStatusSnapshot
 import com.saksham.cailin.ui.orb.OrbState
-import com.saksham.cailin.ui.theme.SakshamTextStyles
+import com.saksham.cailin.ui.orb.SakshamOrb
 import com.saksham.cailin.ui.theme.LocalSakshamPalette
+import com.saksham.cailin.ui.theme.SakshamTextStyles
 
 /**
- * Minimal monochrome home screen:
- * (1) centered orb, (2) one small monospace status line,
- * (3) plain text "settings" top-right, (4) hidden debug row on status long-press.
+ * Minimal monochrome home screen preserving the 3D Fibonacci orb,
+ * adding offline-first Local AI status indicators, continuous voice toggle,
+ * and quick access to text chat & settings.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -47,8 +48,15 @@ fun HomeScreen(
     orbState: OrbState,
     audioLevel: Float,
     statusText: String,
+    liveTranscript: String,
+    engineStatus: EngineStatusSnapshot,
+    localAiEnabled: Boolean,
+    voiceConversationMode: Boolean,
     showBatteryPrompt: Boolean,
     onOpenSettings: () -> Unit,
+    onOpenChat: () -> Unit,
+    onToggleLocalAi: () -> Unit,
+    onToggleVoiceConversation: () -> Unit,
     onOrbTap: () -> Unit,
     onAcceptBatteryPrompt: () -> Unit,
     onDismissBatteryPrompt: () -> Unit
@@ -70,19 +78,40 @@ fun HomeScreen(
             .background(palette.background)
             .systemBarsPadding()
     ) {
-        Text(
-            text = "settings",
-            style = SakshamTextStyles.actionMono,
-            color = palette.secondary,
+        Row(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .clickable(
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "chat",
+                style = SakshamTextStyles.actionMono,
+                color = palette.secondary,
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onOpenChat
+                )
+            )
+            Text(
+                text = if (engineStatus.offlineModeActive) "offline mode" else "online",
+                style = SakshamTextStyles.statusMono,
+                color = palette.secondary
+            )
+            Text(
+                text = "settings",
+                style = SakshamTextStyles.actionMono,
+                color = palette.secondary,
+                modifier = Modifier.clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onOpenSettings
                 )
-                .padding(horizontal = 24.dp, vertical = 20.dp)
-        )
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -96,8 +125,8 @@ fun HomeScreen(
                 audioLevel = effectiveAudio,
                 pulseEnabled = if (debugVisible) debugPulse else true,
                 modifier = Modifier
-                    .fillMaxWidth(0.78f)
-                    .widthIn(max = 320.dp)
+                    .fillMaxWidth(0.76f)
+                    .widthIn(max = 310.dp)
                     .aspectRatio(1f)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -106,7 +135,7 @@ fun HomeScreen(
                     )
             )
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Text(
                 text = if (debugVisible && debugState != null) {
@@ -129,6 +158,63 @@ fun HomeScreen(
                     }
                 )
             )
+
+            if (liveTranscript.isNotBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = liveTranscript,
+                    style = SakshamTextStyles.caption,
+                    color = palette.foreground,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2
+                )
+            }
+        }
+
+        if (!debugVisible) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Local AI: ${engineStatus.localAiLabel} · Model: ${engineStatus.modelLabel}\nVoice: ${engineStatus.voiceLabel} · Offline Mode: ${if (engineStatus.offlineModeActive) "Active" else "Inactive"}",
+                    style = SakshamTextStyles.statusMono,
+                    color = palette.secondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(hairline)
+                        .background(palette.divider)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (localAiEnabled) "local ai: on" else "local ai: off",
+                        style = SakshamTextStyles.actionMono,
+                        color = if (localAiEnabled) palette.foreground else palette.secondary,
+                        modifier = Modifier
+                            .clickable(onClick = onToggleLocalAi)
+                            .padding(vertical = 4.dp)
+                    )
+                    Text(
+                        text = if (voiceConversationMode) "voice conv: on" else "voice conv: off",
+                        style = SakshamTextStyles.actionMono,
+                        color = if (voiceConversationMode) palette.foreground else palette.secondary,
+                        modifier = Modifier
+                            .clickable(onClick = onToggleVoiceConversation)
+                            .padding(vertical = 4.dp)
+                    )
+                }
+            }
         }
 
         if (debugVisible) {
