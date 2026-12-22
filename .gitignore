@@ -1,0 +1,19 @@
+# Local SDK and machine-specific files
+local.properties
+
+# Keystores and signing secrets
+*.jks
+*.keystore
+
+# Gradle and build outputs
+build/
+.gradle/
+app/build/
+Cailin-debug.apk
+.vosk_tmp.zip
+.vosk_extract/
+
+# IDE metadata
+.idea/
+*.iml
+.DS_Store

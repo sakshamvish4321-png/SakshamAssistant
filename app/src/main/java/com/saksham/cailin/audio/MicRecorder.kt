@@ -1,0 +1,152 @@
+package com.saksham.cailin.audio
+
+import android.annotation.SuppressLint
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.Process
+import com.saksham.cailin.data.SakshamConstants
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
+
+/**
+ * Streams 16 kHz mono 16-bit PCM in 20 ms chunks (640 bytes) on an urgent-audio thread.
+ * Opens with VOICE_COMMUNICATION and automatically falls back to MIC if needed.
+ */
+class MicRecorder(
+    private val onChunk: (pcmBytes: ByteArray) -> Unit,
+    private val onAudioLevel: (Float) -> Unit,
+    private val onError: (String) -> Unit
+) {
+    private val running = AtomicBoolean(false)
+    private var worker: Thread? = null
+    private var audioRecord: AudioRecord? = null
+    private var aec: AcousticEchoCanceler? = null
+    private var ns: NoiseSuppressor? = null
+
+    @SuppressLint("MissingPermission")
+    fun start(): Boolean {
+        if (running.get()) return true
+
+        val minBuf = AudioRecord.getMinBufferSize(
+            SakshamConstants.MIC_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(SakshamConstants.MIC_CHUNK_BYTES * 4)
+
+        val record = openWithFallback(minBuf)
+        if (record == null) {
+            onError("mic unavailable")
+            return false
+        }
+
+        audioRecord = record
+        enableEffects(record.audioSessionId)
+        running.set(true)
+
+        val startMs = System.currentTimeMillis()
+        worker = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            val buffer = ByteArray(SakshamConstants.MIC_CHUNK_BYTES)
+            while (running.get()) {
+                val read = record.read(buffer, 0, buffer.size)
+                if (read <= 0) {
+                    if (read < 0 && running.get()) {
+                        onError("mic read error $read")
+                        break
+                    }
+                    continue
+                }
+                val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                val level = computeRmsLevel(chunk, read)
+                onAudioLevel(level)
+
+                // Mute sending briefly at session start so the chime does not echo.
+                if (System.currentTimeMillis() - startMs >= SakshamConstants.MIC_MUTE_STARTUP_MS) {
+                    onChunk(chunk)
+                }
+            }
+        }, "SakshamMicRecorder").also { it.start() }
+
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openWithFallback(bufferSize: Int): AudioRecord? {
+        val sources = listOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.MIC
+        )
+        for (source in sources) {
+            val candidate = runCatching {
+                AudioRecord(
+                    source,
+                    SakshamConstants.MIC_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+            }.getOrNull() ?: continue
+
+            if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                candidate.release()
+                continue
+            }
+
+            runCatching { candidate.startRecording() }
+            if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                return candidate
+            }
+            runCatching { candidate.stop() }
+            candidate.release()
+        }
+        return null
+    }
+
+    private fun enableEffects(sessionId: Int) {
+        if (AcousticEchoCanceler.isAvailable()) {
+            aec = runCatching {
+                AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+            }.getOrNull()
+        }
+        if (NoiseSuppressor.isAvailable()) {
+            ns = runCatching {
+                NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+            }.getOrNull()
+        }
+    }
+
+    private fun computeRmsLevel(bytes: ByteArray, length: Int): Float {
+        val samples = length / 2
+        if (samples <= 0) return 0f
+        var sum = 0.0
+        var i = 0
+        while (i + 1 < length) {
+            val sample = ((bytes[i + 1].toInt() shl 8) or (bytes[i].toInt() and 0xFF)).toShort()
+            val norm = sample / 32768.0
+            sum += norm * norm
+            i += 2
+        }
+        return (sqrt(sum / samples) * 3.8).toFloat().coerceIn(0f, 1f)
+    }
+
+    fun stop() {
+        if (!running.getAndSet(false)) return
+        val record = audioRecord
+        audioRecord = null
+        runCatching { record?.stop() }
+        val t = worker
+        worker = null
+        if (t != null && t !== Thread.currentThread()) {
+            runCatching { t.join(500) }
+        }
+        runCatching { aec?.release() }
+        runCatching { ns?.release() }
+        aec = null
+        ns = null
+        runCatching { record?.release() }
+        onAudioLevel(0f)
+    }
+}

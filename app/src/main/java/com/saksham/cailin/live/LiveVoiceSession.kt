@@ -1,0 +1,306 @@
+package com.saksham.cailin.live
+
+import android.content.Context
+import com.saksham.cailin.audio.AudioSessionRouter
+import com.saksham.cailin.audio.ChimePlayer
+import com.saksham.cailin.audio.MicRecorder
+import com.saksham.cailin.audio.PcmPlayer
+import com.saksham.cailin.data.SakshamConstants
+import com.saksham.cailin.data.SakshamPreferences
+import com.saksham.cailin.tools.PromptBuilder
+import com.saksham.cailin.tools.ToolDispatcher
+import com.saksham.cailin.ui.orb.OrbState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Coordinates one live voice conversation:
+ * audio routing, mic streaming, PCM playback, tool calls, inactivity timeout,
+ * quiet reconnects, and mid-conversation voice switching.
+ */
+class LiveVoiceSession(
+    context: Context,
+    private val scope: CoroutineScope,
+    private val preferences: SakshamPreferences,
+    private val toolDispatcher: ToolDispatcher,
+    private val onState: (OrbState) -> Unit,
+    private val onAudioLevel: (Float) -> Unit,
+    private val onTransientError: (String) -> Unit,
+    private val onTaskActiveChanged: (Boolean) -> Unit,
+    private val onEnded: () -> Unit
+) {
+    private val appContext = context.applicationContext
+    private val router = AudioSessionRouter(appContext)
+    private val active = AtomicBoolean(false)
+    private val setupReady = AtomicBoolean(false)
+    private val closingForSwitch = AtomicBoolean(false)
+    private val reconnectAttempts = AtomicInteger(0)
+    private val lastActivityMs = AtomicLong(0L)
+    private val pendingVoiceSwitch = AtomicReference<String?>(null)
+
+    private var apiKey: String = ""
+    private var client: GeminiLiveClient? = null
+    private var micRecorder: MicRecorder? = null
+    private var pcmPlayer: PcmPlayer? = null
+    private var watchdogJob: Job? = null
+    private var toolJob: Job? = null
+
+    fun start(key: String) {
+        if (active.getAndSet(true)) return
+        apiKey = key.trim()
+        if (apiKey.isEmpty()) {
+            onTransientError("add your api key in settings")
+            active.set(false)
+            onEnded()
+            return
+        }
+
+        reconnectAttempts.set(0)
+        pendingVoiceSwitch.set(null)
+        toolDispatcher.resetSession()
+        lastActivityMs.set(System.currentTimeMillis())
+
+        onState(OrbState.THINKING)
+        router.acquire()
+        ChimePlayer.playConnectChime()
+
+        val player = PcmPlayer(
+            onAudioLevel = { lvl -> onAudioLevel(lvl) },
+            onSpeakingChanged = { speaking ->
+                if (!active.get()) return@PcmPlayer
+                lastActivityMs.set(System.currentTimeMillis())
+                onState(if (speaking) OrbState.SPEAKING else OrbState.LISTENING)
+            }
+        )
+        pcmPlayer = player
+        player.start()
+
+        val recorder = MicRecorder(
+            onChunk = { chunk ->
+                if (!active.get() || !setupReady.get()) return@MicRecorder
+                val energy = estimateActiveAudio(chunk)
+                if (energy) lastActivityMs.set(System.currentTimeMillis())
+                client?.sendJson(LiveProtocol.buildAudioChunk(chunk))
+            },
+            onAudioLevel = { lvl ->
+                if (active.get() && pcmPlayer?.isSpeaking() != true) {
+                    onAudioLevel(lvl)
+                }
+            },
+            onError = { err ->
+                if (active.get()) {
+                    onTransientError(err)
+                    stopInternal(notifyEnded = true)
+                }
+            }
+        )
+        micRecorder = recorder
+        if (!recorder.start()) {
+            stopInternal(notifyEnded = true)
+            return
+        }
+
+        openSocket(preferences.getVoice())
+        startWatchdog()
+    }
+
+    private fun openSocket(voiceName: String) {
+        setupReady.set(false)
+        closingForSwitch.set(false)
+        val systemInstruction = PromptBuilder.build(
+            userName = preferences.getUserName(),
+            language = preferences.getLanguage()
+        )
+        val setupPayload = LiveProtocol.buildSetupPayload(
+            voiceName = voiceName,
+            systemInstruction = systemInstruction,
+            includeTools = true
+        )
+        val liveClient = GeminiLiveClient { event ->
+            handleEvent(event)
+        }
+        client = liveClient
+        liveClient.connect(apiKey, setupPayload)
+    }
+
+    private fun handleEvent(event: LiveEvent) {
+        if (!active.get()) return
+        when (event) {
+            is LiveEvent.SetupComplete -> {
+                setupReady.set(true)
+                reconnectAttempts.set(0)
+                lastActivityMs.set(System.currentTimeMillis())
+                onState(OrbState.LISTENING)
+            }
+
+            is LiveEvent.AudioChunk -> {
+                lastActivityMs.set(System.currentTimeMillis())
+                pcmPlayer?.enqueue(event.pcmBytes)
+            }
+
+            is LiveEvent.Interrupted -> {
+                lastActivityMs.set(System.currentTimeMillis())
+                pcmPlayer?.interrupt()
+                onState(OrbState.LISTENING)
+                maybeExecutePendingVoiceSwitch()
+            }
+
+            is LiveEvent.TurnComplete -> {
+                lastActivityMs.set(System.currentTimeMillis())
+                if (pendingVoiceSwitch.get() != null) {
+                    scope.launch(Dispatchers.IO) {
+                        val deadline = System.currentTimeMillis() + 4_000L
+                        while (active.get() && pcmPlayer?.isSpeaking() == true && System.currentTimeMillis() < deadline) {
+                            delay(80)
+                        }
+                        maybeExecutePendingVoiceSwitch()
+                    }
+                }
+            }
+
+            is LiveEvent.ToolCall -> {
+                lastActivityMs.set(System.currentTimeMillis())
+                onState(OrbState.THINKING)
+                onTaskActiveChanged(true)
+                toolJob = scope.launch(Dispatchers.IO) {
+                    val responses = mutableListOf<Pair<FunctionCallPayload, com.google.gson.JsonObject>>()
+                    for (call in event.calls) {
+                        val result = toolDispatcher.dispatch(
+                            name = call.name,
+                            args = call.args,
+                            onVoiceSwitchRequested = { newVoice ->
+                                pendingVoiceSwitch.set(newVoice)
+                            }
+                        )
+                        responses.add(call to result)
+                    }
+                    if (active.get()) {
+                        client?.sendJson(LiveProtocol.buildToolResponse(responses))
+                        onTaskActiveChanged(false)
+                        if (pcmPlayer?.isSpeaking() != true) {
+                            onState(OrbState.LISTENING)
+                        }
+                    }
+                }
+            }
+
+            is LiveEvent.GoAway -> {
+                tryReconnect("reconnecting")
+            }
+
+            is LiveEvent.Closed -> {
+                if (closingForSwitch.get()) return
+                if (event.code == 1007 || event.code == 1008 || event.code == 1011 || event.code == 1002) {
+                    onTransientError("socket ${event.code}")
+                    stopInternal(notifyEnded = true)
+                } else if (event.code != 1000) {
+                    tryReconnect("socket ${event.code}")
+                } else {
+                    stopInternal(notifyEnded = true)
+                }
+            }
+
+            is LiveEvent.Failure -> {
+                if (closingForSwitch.get()) return
+                val msg = event.message
+                if (msg.contains("401") || msg.contains("403") || msg.contains("400")) {
+                    onTransientError(msg)
+                    stopInternal(notifyEnded = true)
+                } else {
+                    tryReconnect(msg)
+                }
+            }
+        }
+    }
+
+    private fun maybeExecutePendingVoiceSwitch() {
+        val nextVoice = pendingVoiceSwitch.getAndSet(null) ?: return
+        if (!active.get()) return
+        closingForSwitch.set(true)
+        client?.close()
+        onState(OrbState.THINKING)
+        openSocket(nextVoice)
+    }
+
+    private fun tryReconnect(reason: String) {
+        if (!active.get()) return
+        val attempt = reconnectAttempts.incrementAndGet()
+        if (attempt > SakshamConstants.MAX_RECONNECT_RETRIES) {
+            onTransientError(reason)
+            stopInternal(notifyEnded = true)
+            return
+        }
+        closingForSwitch.set(true)
+        client?.close()
+        scope.launch(Dispatchers.IO) {
+            delay(350L * attempt)
+            if (active.get()) {
+                openSocket(preferences.getVoice())
+            }
+        }
+    }
+
+    private fun startWatchdog() {
+        watchdogJob?.cancel()
+        watchdogJob = scope.launch(Dispatchers.IO) {
+            while (active.get()) {
+                delay(500)
+                if (pcmPlayer?.isSpeaking() == true) {
+                    lastActivityMs.set(System.currentTimeMillis())
+                    continue
+                }
+                val idleMs = System.currentTimeMillis() - lastActivityMs.get()
+                if (idleMs >= SakshamConstants.INACTIVITY_TIMEOUT_MS) {
+                    stopInternal(notifyEnded = true)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun estimateActiveAudio(bytes: ByteArray): Boolean {
+        var i = 0
+        var peaks = 0
+        while (i + 1 < bytes.size) {
+            val sample = ((bytes[i + 1].toInt() shl 8) or (bytes[i].toInt() and 0xFF)).toShort()
+            if (sample > 1100 || sample < -1100) {
+                peaks++
+                if (peaks > 12) return true
+            }
+            i += 4
+        }
+        return false
+    }
+
+    fun requestStop() {
+        toolDispatcher.cancelAll()
+        stopInternal(notifyEnded = true)
+    }
+
+    private fun stopInternal(notifyEnded: Boolean) {
+        if (!active.getAndSet(false)) return
+        setupReady.set(false)
+        watchdogJob?.cancel()
+        watchdogJob = null
+        toolJob?.cancel()
+        toolJob = null
+        onTaskActiveChanged(false)
+        client?.close()
+        client = null
+        micRecorder?.stop()
+        micRecorder = null
+        pcmPlayer?.stop()
+        pcmPlayer = null
+        router.release()
+        onAudioLevel(0f)
+        onState(OrbState.STANDBY)
+        if (notifyEnded) onEnded()
+    }
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cailin</string>
+    <string name="notification_title">Cailin</string>
+    <string name="notification_listening">listening for hey cailin</string>
+    <string name="notification_working">working on task</string>
+    <string name="notification_stop">Stop</string>
+    <string name="accessibility_service_label">Cailin</string>
+    <string name="accessibility_service_description">Lets Cailin read screen labels and tap, type, or scroll when you ask for phone tasks.</string>
+</resources>
