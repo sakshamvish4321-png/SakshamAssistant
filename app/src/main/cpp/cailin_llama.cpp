@@ -211,8 +211,6 @@ Java_com_saksham_cailin_llm_LocalLlmEngine_nativeLoadModel(
     if (model_path == nullptr) return 1;
 
     llama_model_params model_params = llama_model_default_params();
-    model_params.use_mmap = true;
-    model_params.use_mlock = false;
 
     LOGi("Loading GGUF model: %s (ctx=%d, threads=%d)", model_path, nCtx, nThreads);
     llama_model *model = llama_model_load_from_file(model_path, model_params);
