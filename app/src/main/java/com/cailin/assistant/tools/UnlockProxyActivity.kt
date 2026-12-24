@@ -1,0 +1,131 @@
+package com.cailin.assistant.tools
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.view.WindowManager
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Lockscreen-capable proxy activity used to wake the screen and request
+ * Keyguard dismissal after voice-match verification succeeds.
+ */
+class UnlockProxyActivity : Activity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+            )
+        }
+
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (!km.isKeyguardLocked) {
+            complete(unlocked = true, awaitingSecureAuth = false)
+            return
+        }
+
+        km.requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    complete(unlocked = true, awaitingSecureAuth = false)
+                }
+
+                override fun onDismissCancelled() {
+                    complete(unlocked = false, awaitingSecureAuth = km.isDeviceSecure)
+                }
+
+                override fun onDismissError() {
+                    complete(unlocked = false, awaitingSecureAuth = km.isDeviceSecure)
+                }
+            }
+        )
+    }
+
+    private fun complete(unlocked: Boolean, awaitingSecureAuth: Boolean) {
+        lastUnlocked = unlocked
+        lastAwaitingSecure = awaitingSecureAuth
+        pendingLatch?.countDown()
+        pendingLatch = null
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
+    }
+
+    companion object {
+        @Volatile
+        private var pendingLatch: CountDownLatch? = null
+
+        @Volatile
+        private var lastUnlocked: Boolean = false
+
+        @Volatile
+        private var lastAwaitingSecure: Boolean = false
+
+        data class DismissOutcome(
+            val unlocked: Boolean,
+            val awaitingSecureAuth: Boolean
+        )
+
+        @Suppress("DEPRECATION")
+        fun wakeAndDismiss(context: Context, timeoutMs: Long = 3_500L): DismissOutcome {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wakeLock = runCatching {
+                pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
+                    "Cailin::VoiceUnlockWake"
+                ).apply { acquire(4_000L) }
+            }.getOrNull()
+
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            if (!km.isKeyguardLocked) {
+                runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
+                return DismissOutcome(unlocked = true, awaitingSecureAuth = false)
+            }
+
+            val latch = CountDownLatch(1)
+            pendingLatch = latch
+            lastUnlocked = false
+            lastAwaitingSecure = km.isDeviceSecure
+
+            val intent = Intent(context, UnlockProxyActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
+            }
+            val started = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+
+            if (started) {
+                latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            }
+            runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
+
+            val stillLocked = km.isKeyguardLocked
+            return DismissOutcome(
+                unlocked = !stillLocked || lastUnlocked,
+                awaitingSecureAuth = stillLocked && (km.isDeviceSecure || lastAwaitingSecure)
+            )
+        }
+    }
+}

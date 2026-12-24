@@ -15,11 +15,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Offline wake word detector constrained strictly to WAKE_PHRASES (and verified
  * phonetic equivalents in vosk-model-small-en-us-0.15) + [unk].
  * Ignores partialResult completely and fires only on finalized matches.
+ * Keeps a rolling 2.5s PCM ring buffer so voice matching can verify the speaker.
  * Synchronous stop() releases AudioRecord and closes Recognizer before returning.
  */
 class WakeWordEngine(
     context: Context,
-    private val onWakeDetected: (phrase: String) -> Unit
+    private val onWakeDetected: (phrase: String, capturedPcm: ByteArray) -> Unit
 ) {
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
@@ -28,6 +29,11 @@ class WakeWordEngine(
     private var audioRecord: AudioRecord? = null
     private var recognizer: Recognizer? = null
     private var worker: Thread? = null
+
+    private val ringLock = Any()
+    private val ringBuffer = ByteArray(RING_BUFFER_BYTES)
+    private var ringWritePos = 0
+    private var ringFilled = 0
 
     private val phoneticWakeAliases: Set<String> = setOf(
         "hey kaelin",
@@ -73,6 +79,7 @@ class WakeWordEngine(
                 return false
             }
 
+            resetRingBuffer()
             recognizer = rec
             audioRecord = record
             running.set(true)
@@ -86,12 +93,14 @@ class WakeWordEngine(
                         if (read < 0) break
                         continue
                     }
+                    appendRing(buffer, read)
                     // Only finalized results are checked; partialResult is ignored completely.
                     val isFinal = runCatching { rec.acceptWaveForm(buffer, read) }.getOrDefault(false)
                     if (isFinal) {
                         val text = extractFinalText(runCatching { rec.result }.getOrDefault(""))
                         if (text in CailinConstants.WAKE_PHRASES || text in phoneticWakeAliases) {
-                            onWakeDetected("hey cailin")
+                            val snapshot = snapshotRing()
+                            onWakeDetected("hey cailin", snapshot)
                             break
                         }
                     }
@@ -99,6 +108,43 @@ class WakeWordEngine(
             }, "CailinWakeWord").also { it.start() }
 
             return true
+        }
+    }
+
+    private fun resetRingBuffer() {
+        synchronized(ringLock) {
+            ringWritePos = 0
+            ringFilled = 0
+        }
+    }
+
+    private fun appendRing(src: ByteArray, length: Int) {
+        synchronized(ringLock) {
+            var offset = 0
+            var remaining = length
+            while (remaining > 0) {
+                val space = ringBuffer.size - ringWritePos
+                val chunk = minOf(remaining, space)
+                System.arraycopy(src, offset, ringBuffer, ringWritePos, chunk)
+                ringWritePos = (ringWritePos + chunk) % ringBuffer.size
+                ringFilled = minOf(ringBuffer.size, ringFilled + chunk)
+                offset += chunk
+                remaining -= chunk
+            }
+        }
+    }
+
+    private fun snapshotRing(): ByteArray {
+        synchronized(ringLock) {
+            if (ringFilled == 0) return ByteArray(0)
+            val out = ByteArray(ringFilled)
+            val start = (ringWritePos - ringFilled + ringBuffer.size) % ringBuffer.size
+            val firstPart = minOf(ringFilled, ringBuffer.size - start)
+            System.arraycopy(ringBuffer, start, out, 0, firstPart)
+            if (firstPart < ringFilled) {
+                System.arraycopy(ringBuffer, 0, out, firstPart, ringFilled - firstPart)
+            }
+            return out
         }
     }
 
@@ -169,4 +215,9 @@ class WakeWordEngine(
     }
 
     fun isRunning(): Boolean = running.get()
+
+    private companion object {
+        // 2.5 seconds of 16 kHz mono 16-bit PCM
+        const val RING_BUFFER_BYTES = CailinConstants.MIC_SAMPLE_RATE * 2 * 5 / 2
+    }
 }

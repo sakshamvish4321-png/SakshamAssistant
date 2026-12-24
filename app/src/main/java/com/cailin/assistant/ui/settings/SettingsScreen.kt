@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -34,16 +36,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.wake.VoiceMatchResult
 
 private enum class SettingsPage {
     MAIN,
     API_KEY,
     VOICE,
+    VOICE_MATCH,
     ACCESSIBILITY
 }
 
 /**
- * Full-screen monochrome settings with exactly five rows separated by 1 px hairlines.
+ * Full-screen monochrome settings separated by 1 px hairlines.
  */
 @Composable
 fun SettingsScreen(
@@ -52,7 +56,11 @@ fun SettingsScreen(
     selectedVoice: String,
     wakeWordEnabled: Boolean,
     darkTheme: Boolean,
-    isAccessibilityEnabled: () -> Boolean,
+    hasVoicePrint: Boolean,
+    voiceMatchEnabled: Boolean,
+    hasMicPermission: () -> Boolean,
+    isAccessibilityConnected: () -> Boolean,
+    isAccessibilityConfigured: () -> Boolean,
     onBack: () -> Unit,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
@@ -61,6 +69,14 @@ fun SettingsScreen(
     onPreviewVoice: (String) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
+    onRequestMicPermission: () -> Unit,
+    onPauseWakeWord: () -> Unit,
+    onResumeWakeWord: () -> Unit,
+    onValidateVoiceSample: (ByteArray) -> Boolean,
+    onEnrollVoiceSamples: (List<ByteArray>) -> Boolean,
+    onTestVoiceMatch: (ByteArray) -> VoiceMatchResult,
+    onToggleVoiceMatch: (Boolean) -> Unit,
+    onClearVoicePrint: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit
 ) {
@@ -69,12 +85,14 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var page by remember { mutableStateOf(SettingsPage.MAIN) }
-    var phoneControlOn by remember { mutableStateOf(isAccessibilityEnabled()) }
+    var phoneControlConnected by remember { mutableStateOf(isAccessibilityConnected()) }
+    var phoneControlConfigured by remember { mutableStateOf(isAccessibilityConfigured()) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                phoneControlOn = isAccessibilityEnabled()
+                phoneControlConnected = isAccessibilityConnected()
+                phoneControlConfigured = isAccessibilityConfigured()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -100,6 +118,7 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 24.dp)
                     ) {
                         Row(
@@ -149,27 +168,42 @@ fun SettingsScreen(
                             hairline = hairline,
                             onClick = { onToggleWakeWord(!wakeWordEnabled) }
                         )
-                        // Row 4 - theme
+                        // Row 4 - voice match unlock
+                        SettingsRow(
+                            label = "voice match",
+                            value = when {
+                                voiceMatchEnabled && hasVoicePrint -> "on"
+                                hasVoicePrint -> "enrolled"
+                                else -> "not set"
+                            },
+                            hairline = hairline,
+                            onClick = { page = SettingsPage.VOICE_MATCH }
+                        )
+                        // Row 5 - theme
                         SettingsRow(
                             label = "theme",
                             value = if (darkTheme) "black" else "white",
                             hairline = hairline,
                             onClick = { onToggleTheme(!darkTheme) }
                         )
-                        // Row 5 - phone control
+                        // Row 6 - phone control
                         SettingsRow(
                             label = "phone control",
-                            value = if (phoneControlOn) "on" else "off",
+                            value = when {
+                                phoneControlConnected -> "on"
+                                phoneControlConfigured -> "re-enable"
+                                else -> "off"
+                            },
                             hairline = hairline,
                             onClick = {
-                                if (phoneControlOn) {
+                                if (phoneControlConnected) {
                                     onOpenAccessibilitySettings()
                                 } else {
                                     page = SettingsPage.ACCESSIBILITY
                                 }
                             }
                         )
-                        Spacer(modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.height(24.dp))
                     }
                 }
 
@@ -193,6 +227,23 @@ fun SettingsScreen(
                         selectedVoice = selectedVoice,
                         onSelect = { voice -> onSelectVoice(voice) },
                         onPreview = onPreviewVoice,
+                        onBack = { page = SettingsPage.MAIN }
+                    )
+                }
+
+                SettingsPage.VOICE_MATCH -> {
+                    VoiceMatchScreen(
+                        hasVoicePrint = hasVoicePrint,
+                        voiceMatchEnabled = voiceMatchEnabled,
+                        hasMicPermission = hasMicPermission,
+                        onRequestMicPermission = onRequestMicPermission,
+                        onPauseWakeWord = onPauseWakeWord,
+                        onResumeWakeWord = onResumeWakeWord,
+                        onValidateSample = onValidateVoiceSample,
+                        onEnrollSamples = onEnrollVoiceSamples,
+                        onTestMatch = onTestVoiceMatch,
+                        onToggleEnabled = onToggleVoiceMatch,
+                        onClearVoicePrint = onClearVoicePrint,
                         onBack = { page = SettingsPage.MAIN }
                     )
                 }

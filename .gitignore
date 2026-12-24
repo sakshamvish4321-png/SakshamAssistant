@@ -8,6 +8,7 @@ local.properties
 # Gradle and build outputs
 build/
 .gradle/
+.kotlin/
 app/build/
 Cailin-debug.apk
 .vosk_tmp.zip

@@ -45,6 +45,11 @@ class LiveVoiceSession(
     private val lastActivityMs = AtomicLong(0L)
     private val pendingVoiceSwitch = AtomicReference<String?>(null)
 
+    private val micRingLock = Any()
+    private val micRing = ByteArray(LIVE_RING_BYTES)
+    private var micRingPos = 0
+    private var micRingFilled = 0
+
     private var apiKey: String = ""
     private var client: GeminiLiveClient? = null
     private var micRecorder: MicRecorder? = null
@@ -64,6 +69,7 @@ class LiveVoiceSession(
 
         reconnectAttempts.set(0)
         pendingVoiceSwitch.set(null)
+        resetMicRing()
         toolDispatcher.resetSession()
         lastActivityMs.set(System.currentTimeMillis())
 
@@ -84,6 +90,7 @@ class LiveVoiceSession(
 
         val recorder = MicRecorder(
             onChunk = { chunk ->
+                appendMicRing(chunk)
                 if (!active.get() || !setupReady.get()) return@MicRecorder
                 val energy = estimateActiveAudio(chunk)
                 if (energy) lastActivityMs.set(System.currentTimeMillis())
@@ -109,6 +116,43 @@ class LiveVoiceSession(
 
         openSocket(preferences.getVoice())
         startWatchdog()
+    }
+
+    fun getRecentMicPcm(): ByteArray {
+        synchronized(micRingLock) {
+            if (micRingFilled == 0) return ByteArray(0)
+            val out = ByteArray(micRingFilled)
+            val start = (micRingPos - micRingFilled + micRing.size) % micRing.size
+            val first = minOf(micRingFilled, micRing.size - start)
+            System.arraycopy(micRing, start, out, 0, first)
+            if (first < micRingFilled) {
+                System.arraycopy(micRing, 0, out, first, micRingFilled - first)
+            }
+            return out
+        }
+    }
+
+    private fun resetMicRing() {
+        synchronized(micRingLock) {
+            micRingPos = 0
+            micRingFilled = 0
+        }
+    }
+
+    private fun appendMicRing(src: ByteArray) {
+        synchronized(micRingLock) {
+            var offset = 0
+            var remaining = src.size
+            while (remaining > 0) {
+                val space = micRing.size - micRingPos
+                val chunk = minOf(remaining, space)
+                System.arraycopy(src, offset, micRing, micRingPos, chunk)
+                micRingPos = (micRingPos + chunk) % micRing.size
+                micRingFilled = minOf(micRing.size, micRingFilled + chunk)
+                offset += chunk
+                remaining -= chunk
+            }
+        }
     }
 
     private fun openSocket(voiceName: String) {
@@ -302,5 +346,9 @@ class LiveVoiceSession(
         onAudioLevel(0f)
         onState(OrbState.STANDBY)
         if (notifyEnded) onEnded()
+    }
+
+    private companion object {
+        const val LIVE_RING_BYTES = CailinConstants.MIC_SAMPLE_RATE * 2 * 5 / 2
     }
 }

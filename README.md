@@ -6,8 +6,8 @@ Native Kotlin + Jetpack Compose Android voice assistant (`com.cailin.assistant`)
 - **Bring-Your-Own Gemini Key:** Stored strictly inside `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`). Never logged or hardcoded.
 - **Gemini Live Conversation:** Low-latency WebSocket (`models/gemini-3.1-flash-live-preview`), 16 kHz mic PCM with AEC/NS, 24 kHz low-latency playback, instant barge-in interruption, two-tone chime, 10s silence timeout, and quiet reconnects.
 - **8 Voices + Live Switching:** `Aoede`, `Charon`, `Kore` (default), `Fenrir`, `Puck`, `Leda`, `Orus`, `Zephyr` with live preview and mid-conversation `set_voice`.
-- **Offline Vosk Wake Word:** Bundled `vosk-model-small-en-us-0.15` (`app/src/main/assets/model-en-us/`) for `"hey cailin"`, `"ok cailin"`, `"cailin"` with strict single-mic-owner handoff and `PARTIAL_WAKE_LOCK`.
-- **Phone Control & Safety:** `CailinAccessibilityService` + 16 tools (6 screen + 10 direct), SHA-256 screen signature stale checks, post-action settling, `BlockedApps.kt` (banking/payment/wallet/auth/password block), Luhn card block, confirmation gates, 25-step limit, 3-repeat stuck detector, 5s timeout, and in-memory 50-entry audit ring.
+- **Offline Vosk Wake Word & Voice Match Unlock:** Bundled `vosk-model-small-en-us-0.15` (`app/src/main/assets/model-en-us/`) for `"hey cailin"`, `"ok cailin"`, `"cailin"` with strict single-mic-owner handoff, `PARTIAL_WAKE_LOCK`, and on-device MFCC voiceprint enrollment/verification (`EncryptedSharedPreferences`) for voice-matched unlocking.
+- **Full Device Control & Safety:** Resilient `CailinAccessibilityService` + full device control tools (`get_device_status`, `open_settings`, `set_ringer_mode`, `set_brightness`, `unlock_device`, `list_apps`, `search_web`, `send_sms`, `swipe`, extended `press_key` system actions like `quick_settings`, `lock_screen`, `screenshot`, `power_dialog`, `split_screen`) alongside all core screen & direct tools, SHA-256 screen signature stale checks, post-action settling, `BlockedApps.kt`, Luhn card block, confirmation gates, 25-step limit, 3-repeat stuck detector, 5s timeout, and in-memory 50-entry audit ring.
 
 ## How to Build the APK
 

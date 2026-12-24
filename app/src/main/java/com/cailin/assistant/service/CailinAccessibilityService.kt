@@ -5,8 +5,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -16,8 +19,10 @@ import java.util.concurrent.TimeUnit
  */
 class CailinAccessibilityService : AccessibilityService() {
 
+    private val threadLock = Any()
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     var foregroundPackage: String = ""
@@ -25,9 +30,7 @@ class CailinAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        val thread = HandlerThread("CailinAccessibilityWorker").also { it.start() }
-        workerThread = thread
-        workerHandler = Handler(thread.looper)
+        ensureWorkerReady()
         instance = this
     }
 
@@ -42,22 +45,80 @@ class CailinAccessibilityService : AccessibilityService() {
         // No continuous speech feedback used.
     }
 
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        if (instance === this) instance = null
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         if (instance === this) instance = null
-        workerThread?.quitSafely()
-        workerThread = null
-        workerHandler = null
+        synchronized(threadLock) {
+            runCatching { workerThread?.quitSafely() }
+            workerThread = null
+            workerHandler = null
+        }
         super.onDestroy()
     }
 
+    private fun ensureWorkerReady(): Handler {
+        synchronized(threadLock) {
+            val currentThread = workerThread
+            val currentHandler = workerHandler
+            if (currentThread != null && currentThread.isAlive && currentHandler != null) {
+                return currentHandler
+            }
+            val thread = HandlerThread("CailinAccessibilityWorker").also { it.start() }
+            val handler = Handler(thread.looper)
+            workerThread = thread
+            workerHandler = handler
+            return handler
+        }
+    }
+
+    fun getMainHandler(): Handler = mainHandler
+
+    /**
+     * Resolves the best available active window root, falling back to interactive
+     * windows when rootInActiveWindow is transiently null during UI transitions.
+     */
+    fun findActiveRoot(): AccessibilityNodeInfo? {
+        runCatching { rootInActiveWindow }
+            .getOrNull()
+            ?.let { return it }
+
+        val winList = runCatching { windows }.getOrNull().orEmpty()
+        val prioritized = winList.sortedByDescending { win ->
+            var score = 0
+            if (win.isActive) score += 10
+            if (win.isFocused) score += 8
+            when (win.type) {
+                AccessibilityWindowInfo.TYPE_APPLICATION -> score += 6
+                AccessibilityWindowInfo.TYPE_SYSTEM -> score += 4
+                AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> score -= 5
+                AccessibilityWindowInfo.TYPE_INPUT_METHOD -> score -= 4
+            }
+            score
+        }
+        for (win in prioritized) {
+            val root = runCatching { win.root }.getOrNull()
+            if (root != null) return root
+        }
+        return null
+    }
+
     fun <T> runOnWorkerBlocking(timeoutMs: Long = 2_500L, block: () -> T): T? {
-        val handler = workerHandler ?: return runCatching(block).getOrNull()
+        val handler = runCatching { ensureWorkerReady() }.getOrNull()
+            ?: return runCatching(block).getOrNull()
+        if (Looper.myLooper() == handler.looper) {
+            return runCatching(block).getOrNull()
+        }
         val latch = CountDownLatch(1)
         var result: T? = null
-        handler.post {
+        val posted = handler.post {
             result = runCatching(block).getOrNull()
             latch.countDown()
         }
+        if (!posted) return runCatching(block).getOrNull()
         return if (latch.await(timeoutMs, TimeUnit.MILLISECONDS)) result else null
     }
 
@@ -66,17 +127,29 @@ class CailinAccessibilityService : AccessibilityService() {
         var instance: CailinAccessibilityService? = null
             private set
 
-        fun isEnabled(context: Context): Boolean {
-            if (instance != null) return true
+        fun isConnected(): Boolean = instance != null
+
+        fun isConfiguredInSettings(context: Context): Boolean {
+            val resolver = context.contentResolver
+            val globalEnabled = runCatching {
+                Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+            }.getOrDefault(0)
+            if (globalEnabled != 1) return false
+
             val expected = ComponentName(context, CailinAccessibilityService::class.java)
             val enabledServices = Settings.Secure.getString(
-                context.contentResolver,
+                resolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: return false
             return enabledServices.split(':').any {
                 val parsed = ComponentName.unflattenFromString(it)
                 parsed == expected
             }
+        }
+
+        fun isEnabled(context: Context): Boolean {
+            if (instance != null) return true
+            return isConfiguredInSettings(context)
         }
     }
 }

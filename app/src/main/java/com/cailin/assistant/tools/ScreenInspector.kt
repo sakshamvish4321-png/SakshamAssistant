@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.google.gson.JsonObject
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.service.CailinAccessibilityService
@@ -22,7 +23,8 @@ data class ScreenElement(
     val checkable: Boolean,
     val checked: Boolean,
     val enabled: Boolean,
-    val nodePath: List<Int>
+    val nodePath: List<Int>,
+    val windowId: Int = -1
 )
 
 data class ScreenSnapshot(
@@ -63,7 +65,7 @@ data class ScreenSnapshot(
 }
 
 /**
- * Walks rootInActiveWindow on CailinAccessibilityService's HandlerThread,
+ * Walks active Accessibility windows on CailinAccessibilityService's HandlerThread,
  * computes SHA-256 screen signatures, and settles UI transitions after actions.
  */
 class ScreenInspector(private val context: Context) {
@@ -73,7 +75,15 @@ class ScreenInspector(private val context: Context) {
 
     fun inspectNow(): ScreenSnapshot? {
         val service = CailinAccessibilityService.instance ?: return null
-        val snap = service.runOnWorkerBlocking { captureOnWorker(service) }
+        var snap = service.runOnWorkerBlocking { captureOnWorker(service) }
+        if (snap == null || (snap.elements.isEmpty() && snap.packageName == "unknown")) {
+            // Brief retry for transient window transitions on Android.
+            runCatching { Thread.sleep(140) }
+            val retry = service.runOnWorkerBlocking { captureOnWorker(service) }
+            if (retry != null && (snap == null || retry.elements.isNotEmpty() || retry.packageName != "unknown")) {
+                snap = retry
+            }
+        }
         if (snap != null) lastSnapshot = snap
         return snap
     }
@@ -81,7 +91,7 @@ class ScreenInspector(private val context: Context) {
     fun waitForSettle(previousSignature: String?): Pair<ScreenSnapshot?, Boolean> {
         val service = CailinAccessibilityService.instance ?: return null to false
         // Initial pause after action so animations begin before polling.
-        Thread.sleep(300)
+        runCatching { Thread.sleep(280) }
 
         val startMs = System.currentTimeMillis()
         var stableSinceMs = 0L
@@ -94,18 +104,19 @@ class ScreenInspector(private val context: Context) {
                 latestSnap = snap
                 if (snap.signature == lastSeenSig && !snap.loading) {
                     if (stableSinceMs == 0L) stableSinceMs = System.currentTimeMillis()
-                    if (System.currentTimeMillis() - stableSinceMs >= 250L) break
+                    if (System.currentTimeMillis() - stableSinceMs >= 220L) break
                 } else {
                     lastSeenSig = snap.signature
                     stableSinceMs = System.currentTimeMillis()
                 }
             }
-            Thread.sleep(100)
+            runCatching { Thread.sleep(100) }
         }
 
-        if (latestSnap != null) lastSnapshot = latestSnap
-        val changed = previousSignature != null && latestSnap?.signature != previousSignature
-        return latestSnap to changed
+        val resolved = latestSnap ?: inspectNow() ?: lastSnapshot
+        if (resolved != null) lastSnapshot = resolved
+        val changed = previousSignature != null && resolved?.signature != previousSignature
+        return resolved to changed
     }
 
     fun resolveElement(
@@ -127,11 +138,23 @@ class ScreenInspector(private val context: Context) {
         return element to null
     }
 
-    fun findNodeByPath(service: CailinAccessibilityService, path: List<Int>): AccessibilityNodeInfo? {
-        var current: AccessibilityNodeInfo? = service.rootInActiveWindow ?: return null
+    fun findNodeByPath(
+        service: CailinAccessibilityService,
+        path: List<Int>,
+        windowId: Int = -1
+    ): AccessibilityNodeInfo? {
+        val rootFromWindow = if (windowId != -1) {
+            runCatching {
+                service.windows.firstOrNull { it.id == windowId }?.root
+            }.getOrNull()
+        } else {
+            null
+        }
+        var current: AccessibilityNodeInfo? = rootFromWindow ?: service.findActiveRoot() ?: return null
         for (idx in path) {
-            val next = if (idx in 0 until (current?.childCount ?: 0)) {
-                current?.getChild(idx)
+            val count = runCatching { current?.childCount ?: 0 }.getOrDefault(0)
+            val next = if (idx in 0 until count) {
+                runCatching { current?.getChild(idx) }.getOrNull()
             } else {
                 null
             }
@@ -141,10 +164,11 @@ class ScreenInspector(private val context: Context) {
     }
 
     private fun captureOnWorker(service: CailinAccessibilityService): ScreenSnapshot {
-        val root = service.rootInActiveWindow
-        val pkg = root?.packageName?.toString()
+        val activeRoot = service.findActiveRoot()
+        val pkg = runCatching { activeRoot?.packageName?.toString() }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
             ?: service.foregroundPackage.ifEmpty { "unknown" }
-        val appName = resolveAppLabel(pkg)
+        val appName = if (pkg == "unknown") "unknown" else resolveAppLabel(pkg)
         val dm = context.resources.displayMetrics
         val screenW = dm.widthPixels.coerceAtLeast(1)
         val screenH = dm.heightPixels.coerceAtLeast(1)
@@ -154,55 +178,70 @@ class ScreenInspector(private val context: Context) {
         var scrollUp = false
         var scrollDown = false
         var title = ""
+        var visitedNodes = 0
 
-        if (root != null) {
+        fun walkWindow(rootNode: AccessibilityNodeInfo?, windowId: Int) {
+            if (rootNode == null || elements.size >= CailinConstants.MAX_SCREEN_ELEMENTS) return
             val path = ArrayList<Int>(16)
-            fun walk(node: AccessibilityNodeInfo?) {
-                if (node == null || elements.size >= CailinConstants.MAX_SCREEN_ELEMENTS) return
-                if (!node.isVisibleToUser) return
 
-                val cls = node.className?.toString().orEmpty()
+            fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+                if (node == null || depth > MAX_TREE_DEPTH) return
+                if (elements.size >= CailinConstants.MAX_SCREEN_ELEMENTS) return
+                if (++visitedNodes > MAX_VISITED_NODES) return
+
+                val visible = runCatching { node.isVisibleToUser }.getOrDefault(false)
+                if (!visible) return
+
+                val cls = runCatching { node.className?.toString() }.getOrNull().orEmpty()
                 if (cls.contains("ProgressBar", ignoreCase = true)) hasProgressBar = true
 
                 val rect = Rect()
-                node.getBoundsInScreen(rect)
+                runCatching { node.getBoundsInScreen(rect) }
                 val validSize = rect.width() > 0 && rect.height() > 0
 
-                if (node.isScrollable) {
-                    if (node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) {
+                if (runCatching { node.isScrollable }.getOrDefault(false)) {
+                    val actions = runCatching { node.actionList }.getOrNull().orEmpty()
+                    if (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) {
                         scrollUp = true
                     }
-                    if (node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }) {
+                    if (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }) {
                         scrollDown = true
                     }
                 }
 
-                val rawText = node.text?.toString().orEmpty()
-                val rawDesc = node.contentDescription?.toString().orEmpty()
-                val rawHint = node.hintText?.toString().orEmpty()
+                val rawText = runCatching { node.text?.toString() }.getOrNull().orEmpty()
+                val rawDesc = runCatching { node.contentDescription?.toString() }.getOrNull().orEmpty()
+                val rawHint = runCatching { node.hintText?.toString() }.getOrNull().orEmpty()
                 val candidateLabel = rawText.ifBlank { rawDesc.ifBlank { rawHint } }
 
                 if (title.isEmpty() && candidateLabel.isNotBlank() && rect.top < screenH / 5) {
                     title = cleanLabel(candidateLabel)
                 }
 
-                val interactive = node.isClickable || node.isLongClickable ||
-                    node.isEditable || node.isCheckable
+                val isClickable = runCatching { node.isClickable }.getOrDefault(false)
+                val isLongClickable = runCatching { node.isLongClickable }.getOrDefault(false)
+                val isEditable = runCatching { node.isEditable }.getOrDefault(false)
+                val isCheckable = runCatching { node.isCheckable }.getOrDefault(false)
+                val isChecked = runCatching { node.isChecked }.getOrDefault(false)
+                val isEnabled = runCatching { node.isEnabled }.getOrDefault(true)
+                val isPassword = runCatching { node.isPassword }.getOrDefault(false)
+
+                val interactive = isClickable || isLongClickable || isEditable || isCheckable
                 val isInteresting = validSize && (interactive || candidateLabel.isNotBlank())
 
                 if (isInteresting) {
-                    val label = if (candidateLabel.isBlank() && node.isClickable) {
+                    val label = if (candidateLabel.isBlank() && isClickable) {
                         "(no label)"
                     } else {
                         cleanLabel(candidateLabel)
                     }
 
                     val flagsList = mutableListOf<String>()
-                    if (node.isEditable) flagsList.add("editable")
-                    if (node.isCheckable) flagsList.add(if (node.isChecked) "checked" else "unchecked")
-                    if (!node.isEnabled) flagsList.add("disabled")
-                    if (node.isPassword) flagsList.add("password")
-                    if (node.isClickable) flagsList.add("clickable")
+                    if (isEditable) flagsList.add("editable")
+                    if (isCheckable) flagsList.add(if (isChecked) "checked" else "unchecked")
+                    if (!isEnabled) flagsList.add("disabled")
+                    if (isPassword) flagsList.add("password")
+                    if (isClickable) flagsList.add("clickable")
 
                     val position = describePosition(rect, screenW, screenH)
                     elements.add(
@@ -213,31 +252,58 @@ class ScreenInspector(private val context: Context) {
                             flags = flagsList.joinToString(","),
                             position = position,
                             bounds = rect,
-                            clickable = node.isClickable || node.isLongClickable,
-                            editable = node.isEditable,
-                            isPassword = node.isPassword,
-                            checkable = node.isCheckable,
-                            checked = node.isChecked,
-                            enabled = node.isEnabled,
-                            nodePath = path.toList()
+                            clickable = isClickable || isLongClickable,
+                            editable = isEditable,
+                            isPassword = isPassword,
+                            checkable = isCheckable,
+                            checked = isChecked,
+                            enabled = isEnabled,
+                            nodePath = path.toList(),
+                            windowId = windowId
                         )
                     )
                 }
 
-                val childCount = node.childCount
+                val childCount = runCatching { node.childCount }.getOrDefault(0)
                 for (i in 0 until childCount) {
                     if (elements.size >= CailinConstants.MAX_SCREEN_ELEMENTS) break
+                    if (visitedNodes > MAX_VISITED_NODES) break
+                    val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
                     path.add(i)
-                    walk(node.getChild(i))
+                    walk(child, depth + 1)
                     path.removeAt(path.lastIndex)
                 }
             }
-            walk(root)
+
+            walk(rootNode, 0)
         }
 
-        val keyboardOpen = runCatching {
-            service.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-        }.getOrDefault(false)
+        val activeWinId = runCatching { activeRoot?.windowId }.getOrDefault(-1) ?: -1
+        walkWindow(activeRoot, activeWinId)
+
+        // Include visible overlay/dialog/system windows (e.g., permission dialogs, Quick Settings)
+        // when the primary active window has few elements or is missing system dialogs.
+        val allWindows = runCatching { service.windows }.getOrNull().orEmpty()
+        for (win in allWindows) {
+            if (elements.size >= CailinConstants.MAX_SCREEN_ELEMENTS) break
+            if (visitedNodes > MAX_VISITED_NODES) break
+            if (win.id == activeWinId) continue
+            if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                win.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER
+            ) {
+                continue
+            }
+            val winRoot = runCatching { win.root }.getOrNull() ?: continue
+            val winPkg = runCatching { winRoot.packageName?.toString() }.getOrNull().orEmpty()
+            if (winPkg == context.packageName && !win.isFocused && !win.isActive) continue
+            if (win.isActive || win.isFocused || win.type == AccessibilityWindowInfo.TYPE_SYSTEM) {
+                walkWindow(winRoot, win.id)
+            }
+        }
+
+        val keyboardOpen = allWindows.any {
+            it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+        }
 
         val signature = computeSignature(pkg, elements)
         return ScreenSnapshot(
@@ -311,4 +377,9 @@ class ScreenInspector(private val context: Context) {
         val info = pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA)
         pm.getApplicationLabel(info).toString()
     }.getOrDefault(pkg)
+
+    private companion object {
+        const val MAX_TREE_DEPTH = 32
+        const val MAX_VISITED_NODES = 650
+    }
 }

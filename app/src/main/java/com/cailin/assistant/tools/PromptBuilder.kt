@@ -5,8 +5,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Exact system instruction from the Cailin specification.
- * Do not shorten or omit sections.
+ * Exact system instruction from the Cailin specification, extended for full device control
+ * and voice-matched unlock without removing any existing rules.
  */
 object PromptBuilder {
 
@@ -32,10 +32,11 @@ TWO KINDS OF REQUESTS
 
 CHOOSE THE CHEAPEST RELIABLE TOOL FIRST
 Fast, exact tools beat tapping the screen. Use them in this order:
-1. A direct tool that covers the goal: set_alarm, set_timer, open_url, call_contact, media_control, set_volume, set_flashlight, open_app.
-2. Screen control, only when no direct tool covers it: inspect_screen, tap, type_text, scroll, press_key, wait.
+1. A direct tool that covers the goal: get_device_status, unlock_device, set_alarm, set_timer, open_url, search_web, open_settings, set_ringer_mode, set_brightness, call_contact, send_sms, media_control, set_volume, set_flashlight, open_app, list_apps.
+2. Screen control, only when no direct tool covers it: inspect_screen, tap, type_text, scroll, swipe, press_key (including quick_settings, lock_screen, screenshot, power_dialog, split_screen, clear_notifications, all_apps), wait.
 Never open an app just to press its play or pause button; use media_control.
-If a web link can take you straight to the result (for example a search URL), use open_url instead of four taps.
+If a web link can take you straight to the result (for example a search URL), use open_url or search_web instead of four taps.
+To toggle Wi-Fi, Bluetooth, Hotspot, DND, or system switches quickly when no direct API exists, use press_key('quick_settings') or open_settings, then inspect_screen and tap the toggle.
 
 THE SCREEN LOOP: LOOK, ACT, CHECK
 - LOOK before you act. Call inspect_screen and read the element list. Never act on a screen you have not just looked at.

@@ -8,9 +8,13 @@ import com.cailin.assistant.audio.VoicePreviewPlayer
 import com.cailin.assistant.data.ApiKeyStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
+import com.cailin.assistant.data.VoicePrintStore
 import com.cailin.assistant.live.LiveVoiceSession
+import com.cailin.assistant.tools.DeviceUnlockHelper
 import com.cailin.assistant.tools.ToolDispatcher
 import com.cailin.assistant.ui.orb.OrbState
+import com.cailin.assistant.wake.VoiceMatchResult
+import com.cailin.assistant.wake.VoiceMatcher
 import com.cailin.assistant.wake.WakeWordEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +39,19 @@ class CailinController private constructor(context: Context) {
 
     val apiKeyStore = ApiKeyStore(appContext)
     val preferences = CailinPreferences(appContext)
-    val toolDispatcher = ToolDispatcher(appContext, preferences)
+    val voicePrintStore = VoicePrintStore(appContext)
+    val voiceMatcher = VoiceMatcher(voicePrintStore)
+    val unlockHelper = DeviceUnlockHelper(appContext, voicePrintStore)
+
+    private lateinit var liveSession: LiveVoiceSession
+    val toolDispatcher = ToolDispatcher(
+        context = appContext,
+        preferences = preferences,
+        unlockHelper = unlockHelper,
+        recentPcmProvider = {
+            if (::liveSession.isInitialized) liveSession.getRecentMicPcm() else ByteArray(0)
+        }
+    )
     private val voicePreviewPlayer = VoicePreviewPlayer(appContext, scope)
 
     private val _orbState = MutableStateFlow(OrbState.STANDBY)
@@ -54,42 +70,60 @@ class CailinController private constructor(context: Context) {
     private var transientErrorActive = false
     private var liveSessionActive = false
 
-    private val wakeWordEngine = WakeWordEngine(appContext) {
+    private val wakeWordEngine = WakeWordEngine(appContext) { _, capturedPcm ->
         scope.launch {
-            startLiveSession()
+            handleWakeDetected(capturedPcm)
         }
     }
 
-    private val liveSession = LiveVoiceSession(
-        context = appContext,
-        scope = scope,
-        preferences = preferences,
-        toolDispatcher = toolDispatcher,
-        onState = { state ->
-            _orbState.value = state
-            refreshStatusText()
-        },
-        onAudioLevel = { level ->
-            _audioLevel.value = level
-        },
-        onTransientError = { message ->
-            showTransientError(message)
-        },
-        onTaskActiveChanged = { running ->
-            _taskActive.value = running
-        },
-        onEnded = {
-            synchronized(micTransitionLock) {
-                liveSessionActive = false
-            }
-            _orbState.value = OrbState.STANDBY
-            refreshStatusText()
-            ensureWakeWordState()
-        }
-    )
-
     init {
+        liveSession = LiveVoiceSession(
+            context = appContext,
+            scope = scope,
+            preferences = preferences,
+            toolDispatcher = toolDispatcher,
+            onState = { state ->
+                _orbState.value = state
+                refreshStatusText()
+            },
+            onAudioLevel = { level ->
+                _audioLevel.value = level
+            },
+            onTransientError = { message ->
+                showTransientError(message)
+            },
+            onTaskActiveChanged = { running ->
+                _taskActive.value = running
+            },
+            onEnded = {
+                synchronized(micTransitionLock) {
+                    liveSessionActive = false
+                }
+                _orbState.value = OrbState.STANDBY
+                refreshStatusText()
+                ensureWakeWordState()
+            }
+        )
         refreshStatusText()
+    }
+
+    private fun handleWakeDetected(capturedPcm: ByteArray) {
+        val locked = unlockHelper.isDeviceLocked() || !unlockHelper.isScreenInteractive()
+        if (locked && voicePrintStore.isVoiceMatchEnabled()) {
+            val match = unlockHelper.verifyWakeUtterance(capturedPcm)
+            if (!match.matched) {
+                showTransientError("voice mismatch")
+                synchronized(micTransitionLock) {
+                    wakeWordEngine.stop()
+                }
+                ensureWakeWordState()
+                return
+            }
+            unlockHelper.attemptUnlock(capturedPcm)
+        } else if (voicePrintStore.hasVoicePrint.value && capturedPcm.isNotEmpty()) {
+            unlockHelper.verifyWakeUtterance(capturedPcm)
+        }
+        startLiveSession()
     }
 
     fun hasMicPermission(): Boolean = ContextCompat.checkSelfPermission(
@@ -109,6 +143,28 @@ class CailinController private constructor(context: Context) {
                 }
             }
         }
+    }
+
+    fun pauseWakeWordForVoiceMatch() {
+        synchronized(micTransitionLock) {
+            wakeWordEngine.stop()
+        }
+    }
+
+    fun resumeWakeWordAfterVoiceMatch() {
+        ensureWakeWordState()
+    }
+
+    fun enrollVoiceSamples(samples: List<ByteArray>): Boolean = voiceMatcher.enroll(samples)
+
+    fun verifyVoiceSample(pcmBytes: ByteArray): VoiceMatchResult = voiceMatcher.verify(pcmBytes)
+
+    fun setVoiceMatchEnabled(enabled: Boolean) {
+        voicePrintStore.setVoiceMatchEnabled(enabled)
+    }
+
+    fun clearVoicePrint() {
+        voicePrintStore.clearEmbedding()
     }
 
     fun startLiveSession() {

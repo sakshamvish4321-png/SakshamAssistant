@@ -68,6 +68,8 @@ class MainActivity : ComponentActivity() {
             val wakeEnabled by controller.preferences.wakeWordEnabled.collectAsState()
             val selectedVoice by controller.preferences.voice.collectAsState()
             val maskedKey by controller.apiKeyStore.maskedKey.collectAsState()
+            val hasVoicePrint by controller.voicePrintStore.hasVoicePrint.collectAsState()
+            val voiceMatchEnabled by controller.voicePrintStore.voiceMatchEnabled.collectAsState()
             val orbState by controller.orbState.collectAsState()
             val audioLevel by controller.audioLevel.collectAsState()
             val statusText by controller.statusText.collectAsState()
@@ -128,8 +130,14 @@ class MainActivity : ComponentActivity() {
                                 selectedVoice = selectedVoice,
                                 wakeWordEnabled = wakeEnabled,
                                 darkTheme = darkTheme,
-                                isAccessibilityEnabled = {
-                                    CailinAccessibilityService.isEnabled(this@MainActivity)
+                                hasVoicePrint = hasVoicePrint,
+                                voiceMatchEnabled = voiceMatchEnabled,
+                                hasMicPermission = { hasPermission(Manifest.permission.RECORD_AUDIO) },
+                                isAccessibilityConnected = {
+                                    CailinAccessibilityService.isConnected()
+                                },
+                                isAccessibilityConfigured = {
+                                    CailinAccessibilityService.isConfiguredInSettings(this@MainActivity)
                                 },
                                 onBack = { screen = AppScreen.HOME },
                                 onSaveApiKey = { controller.saveApiKey(it) },
@@ -148,6 +156,22 @@ class MainActivity : ComponentActivity() {
                                 onToggleTheme = { isDark ->
                                     controller.preferences.setDarkTheme(isDark)
                                 },
+                                onRequestMicPermission = { requestInitialPermissionsIfNeeded() },
+                                onPauseWakeWord = { controller.pauseWakeWordForVoiceMatch() },
+                                onResumeWakeWord = { controller.resumeWakeWordAfterVoiceMatch() },
+                                onValidateVoiceSample = { pcm ->
+                                    controller.voiceMatcher.isValidSample(pcm)
+                                },
+                                onEnrollVoiceSamples = { samples ->
+                                    controller.enrollVoiceSamples(samples)
+                                },
+                                onTestVoiceMatch = { pcm ->
+                                    controller.verifyVoiceSample(pcm)
+                                },
+                                onToggleVoiceMatch = { enabled ->
+                                    controller.setVoiceMatchEnabled(enabled)
+                                },
+                                onClearVoicePrint = { controller.clearVoicePrint() },
                                 onOpenAppInfo = { openAppInfo() },
                                 onOpenAccessibilitySettings = { openAccessibilitySettings() }
                             )

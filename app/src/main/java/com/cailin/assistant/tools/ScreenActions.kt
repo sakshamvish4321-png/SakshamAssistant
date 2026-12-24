@@ -2,6 +2,8 @@ package com.cailin.assistant.tools
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Path
 import android.os.Build
@@ -9,20 +11,44 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import com.google.gson.JsonObject
 import com.cailin.assistant.service.CailinAccessibilityService
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Executes Accessibility screen actions (tap, type_text, scroll, press_key, wait)
- * with pre-action blocked-app checks, stale/label checks, and post-action settling.
+ * Executes Accessibility screen actions (inspect, tap, type_text, scroll, swipe, press_key, wait)
+ * with pre-action blocked-app checks, stale/label checks, reliable gesture completion,
+ * and post-action settling.
  */
 class ScreenActions(
     private val context: Context,
     private val inspector: ScreenInspector
 ) {
 
+    private fun requireConnectedService(): Pair<CailinAccessibilityService?, JsonObject?> {
+        val service = CailinAccessibilityService.instance
+        if (service != null) return service to null
+        val err = if (CailinAccessibilityService.isConfiguredInSettings(context)) {
+            errorResult(
+                "accessibility_reconnecting",
+                "Phone control is enabled in settings but Android disconnected the service. Toggle Cailin off and back on in Accessibility settings if it stays disconnected."
+            )
+        } else {
+            errorResult(
+                "accessibility_off",
+                "Ask the user to turn on Cailin in Accessibility settings."
+            )
+        }
+        return null to err
+    }
+
     fun inspectScreen(): JsonObject {
+        val (_, connErr) = requireConnectedService()
+        if (connErr != null) return connErr
+
         val snap = inspector.inspectNow() ?: return errorResult(
-            "accessibility_off",
-            "Ask the user to turn on Cailin in Accessibility settings."
+            "screen_busy",
+            "Screen is still transitioning or protected. Call wait and inspect_screen again."
         )
         return snap.toJson(screenChanged = false)
     }
@@ -33,10 +59,9 @@ class ScreenActions(
         mode: String,
         userConfirmed: Boolean
     ): JsonObject {
-        val service = CailinAccessibilityService.instance ?: return errorResult(
-            "accessibility_off",
-            "Turn on phone control in settings."
-        )
+        val (service, connErr) = requireConnectedService()
+        if (service == null) return connErr!!
+
         val pre = inspector.inspectNow() ?: return errorResult("stale_screen", "Look again.")
         if (BlockedApps.isBlockedPackage(pre.packageName)) {
             return errorResult("blocked_app", "Tell the user to handle banking/payment/auth apps themselves.")
@@ -62,8 +87,8 @@ class ScreenActions(
         }
 
         val performed = service.runOnWorkerBlocking {
-            val node = inspector.findNodeByPath(service, element.nodePath)
-            val ok = node?.performAction(actionId) ?: false
+            val node = inspector.findNodeByPath(service, element.nodePath, element.windowId)
+            val ok = runCatching { node?.performAction(actionId) ?: false }.getOrDefault(false)
             if (ok) {
                 true
             } else {
@@ -87,10 +112,9 @@ class ScreenActions(
         submit: Boolean,
         clearFirst: Boolean
     ): JsonObject {
-        val service = CailinAccessibilityService.instance ?: return errorResult(
-            "accessibility_off",
-            "Turn on phone control in settings."
-        )
+        val (service, connErr) = requireConnectedService()
+        if (service == null) return connErr!!
+
         val pre = inspector.inspectNow() ?: return errorResult("stale_screen", "Look again.")
         if (BlockedApps.isBlockedPackage(pre.packageName)) {
             return errorResult("blocked_app", "Tell the user to handle this app themselves.")
@@ -113,23 +137,25 @@ class ScreenActions(
 
         val beforeSig = pre.signature
         val ok = service.runOnWorkerBlocking {
-            val node = inspector.findNodeByPath(service, element.nodePath) ?: return@runOnWorkerBlocking false
+            val node = inspector.findNodeByPath(service, element.nodePath, element.windowId)
+                ?: return@runOnWorkerBlocking false
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
 
-            val valueToSet = if (clearFirst) {
+            if (clearFirst) {
                 val empty = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
                 }
                 node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, empty)
-                text
-            } else {
-                text
             }
             val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, valueToSet)
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
-            val setOk = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            var setOk = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (!setOk) {
+                // Fallback for custom WebView/Compose editors that ignore ACTION_SET_TEXT.
+                setOk = pasteViaClipboard(node, text)
+            }
             if (setOk && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             }
@@ -144,11 +170,18 @@ class ScreenActions(
         return after?.toJson(changed) ?: errorResult("inspect_failed", "Could not read updated screen.")
     }
 
+    private fun pasteViaClipboard(node: AccessibilityNodeInfo, text: String): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("cailin_input", text))
+            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }.getOrDefault(false)
+    }
+
     fun scroll(direction: String, amount: Double): JsonObject {
-        val service = CailinAccessibilityService.instance ?: return errorResult(
-            "accessibility_off",
-            "Turn on phone control in settings."
-        )
+        val (service, connErr) = requireConnectedService()
+        if (service == null) return connErr!!
+
         val pre = inspector.inspectNow() ?: return errorResult("stale_screen", "Look again.")
         if (BlockedApps.isBlockedPackage(pre.packageName)) {
             return errorResult("blocked_app", "Tell the user to handle this app themselves.")
@@ -167,32 +200,77 @@ class ScreenActions(
             else -> return errorResult("invalid_direction", "Use up, down, left, or right.")
         }
 
-        val path = Path().apply {
-            moveTo(sx, sy)
-            lineTo(ex, ey)
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 260))
-            .build()
-
-        val ok = service.dispatchGesture(gesture, null, null)
+        val ok = dispatchSwipeGesture(service, sx, sy, ex, ey, 260L)
         if (!ok) return errorResult("scroll_failed", "Could not dispatch scroll gesture.")
 
         val (after, changed) = inspector.waitForSettle(pre.signature)
         return after?.toJson(changed) ?: errorResult("inspect_failed", "Could not read updated screen.")
     }
 
+    fun swipe(
+        startXPct: Double,
+        startYPct: Double,
+        endXPct: Double,
+        endYPct: Double,
+        durationMs: Int
+    ): JsonObject {
+        val (service, connErr) = requireConnectedService()
+        if (service == null) return connErr!!
+
+        val pre = inspector.inspectNow() ?: return errorResult("stale_screen", "Look again.")
+        if (BlockedApps.isBlockedPackage(pre.packageName)) {
+            return errorResult("blocked_app", "Tell the user to handle this app themselves.")
+        }
+
+        val dm = context.resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val sx = (startXPct.toFloat().coerceIn(2f, 98f) / 100f) * w
+        val sy = (startYPct.toFloat().coerceIn(2f, 98f) / 100f) * h
+        val ex = (endXPct.toFloat().coerceIn(2f, 98f) / 100f) * w
+        val ey = (endYPct.toFloat().coerceIn(2f, 98f) / 100f) * h
+        val dur = durationMs.toLong().coerceIn(100L, 1_500L)
+
+        val ok = dispatchSwipeGesture(service, sx, sy, ex, ey, dur)
+        if (!ok) return errorResult("swipe_failed", "Could not dispatch swipe gesture.")
+
+        val (after, changed) = inspector.waitForSettle(pre.signature)
+        return after?.toJson(changed) ?: errorResult("inspect_failed", "Could not read updated screen.")
+    }
+
     fun pressKey(key: String): JsonObject {
-        val service = CailinAccessibilityService.instance ?: return errorResult(
-            "accessibility_off",
-            "Turn on phone control in settings."
-        )
+        val (service, connErr) = requireConnectedService()
+        if (service == null) return connErr!!
+
         val pre = inspector.inspectNow()
         val ok = when (key.lowercase()) {
             "back" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             "home" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
             "recents" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
             "notifications" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+            "quick_settings" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
+            "power_dialog" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
+            "split_screen" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+            "lock_screen" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+            } else {
+                false
+            }
+            "screenshot" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+            } else {
+                false
+            }
+            "clear_notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            } else {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            }
+            "all_apps" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_ACCESSIBILITY_ALL_APPS)
+            } else {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            }
             "enter" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 service.runOnWorkerBlocking {
                     service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
@@ -213,27 +291,74 @@ class ScreenActions(
                 }
                 node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             } ?: false
-            else -> return errorResult("invalid_key", "Use back, home, recents, notifications, enter, or delete.")
+            else -> return errorResult(
+                "invalid_key",
+                "Use back, home, recents, notifications, quick_settings, clear_notifications, power_dialog, lock_screen, screenshot, split_screen, all_apps, enter, or delete."
+            )
         }
 
-        if (!ok) return errorResult("key_failed", "Key action failed.")
+        if (!ok) return errorResult("key_failed", "Key action '$key' failed on this device.")
         val (after, changed) = inspector.waitForSettle(pre?.signature)
         return after?.toJson(changed) ?: JsonObject().apply { addProperty("ok", true) }
     }
 
     fun waitMs(ms: Long): JsonObject {
         val clamped = ms.coerceIn(100L, 3_000L)
-        Thread.sleep(clamped)
+        runCatching { Thread.sleep(clamped) }
         val snap = inspector.inspectNow()
         return snap?.toJson(screenChanged = false) ?: JsonObject().apply { addProperty("ok", true) }
     }
 
-    private fun dispatchTapGesture(service: AccessibilityService, x: Float, y: Float): Boolean {
+    private fun dispatchTapGesture(service: CailinAccessibilityService, x: Float, y: Float): Boolean {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
             .build()
-        return service.dispatchGesture(gesture, null, null)
+        return dispatchGestureBlocking(service, gesture, 1_000L)
+    }
+
+    private fun dispatchSwipeGesture(
+        service: CailinAccessibilityService,
+        sx: Float,
+        sy: Float,
+        ex: Float,
+        ey: Float,
+        durationMs: Long
+    ): Boolean {
+        val path = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            .build()
+        return dispatchGestureBlocking(service, gesture, durationMs + 1_200L)
+    }
+
+    private fun dispatchGestureBlocking(
+        service: CailinAccessibilityService,
+        gesture: GestureDescription,
+        timeoutMs: Long
+    ): Boolean {
+        val latch = CountDownLatch(1)
+        val completed = AtomicBoolean(false)
+        val callback = object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                completed.set(true)
+                latch.countDown()
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                completed.set(false)
+                latch.countDown()
+            }
+        }
+        val dispatched = runCatching {
+            service.dispatchGesture(gesture, callback, service.getMainHandler())
+        }.getOrDefault(false)
+        if (!dispatched) return false
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        return completed.get()
     }
 
     private fun errorResult(error: String, hint: String): JsonObject = JsonObject().apply {

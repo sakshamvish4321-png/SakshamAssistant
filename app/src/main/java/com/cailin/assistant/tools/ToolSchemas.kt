@@ -4,13 +4,13 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 
 /**
- * Declares all 16 Gemini Live functionDeclarations (6 screen + 10 direct tools).
+ * Declares all Gemini Live functionDeclarations (screen control + full device control + voice unlock).
  */
 object ToolSchemas {
 
     fun buildToolsArray(): JsonArray {
         val declarations = JsonArray().apply {
-            // Screen tools (6)
+            // Screen tools (7)
             add(fn("inspect_screen", "Read the current screen's labeled elements.", emptyMap()))
             add(
                 fn(
@@ -52,10 +52,27 @@ object ToolSchemas {
             )
             add(
                 fn(
-                    "press_key",
-                    "Press a system navigation or editor key.",
+                    "swipe",
+                    "Perform a custom swipe or drag gesture using screen percentages (2-98).",
                     mapOf(
-                        "key" to prop("string", "back, home, recents, notifications, enter, or delete")
+                        "start_x" to prop("number", "Start X percentage (2 to 98)"),
+                        "start_y" to prop("number", "Start Y percentage (2 to 98)"),
+                        "end_x" to prop("number", "End X percentage (2 to 98)"),
+                        "end_y" to prop("number", "End Y percentage (2 to 98)"),
+                        "duration_ms" to prop("integer", "Swipe duration in milliseconds (100 to 1500)")
+                    ),
+                    required = listOf("start_x", "start_y", "end_x", "end_y")
+                )
+            )
+            add(
+                fn(
+                    "press_key",
+                    "Press a system navigation, hardware, or editor key.",
+                    mapOf(
+                        "key" to prop(
+                            "string",
+                            "back, home, recents, notifications, quick_settings, clear_notifications, power_dialog, lock_screen, screenshot, split_screen, all_apps, enter, or delete"
+                        )
                     ),
                     required = listOf("key")
                 )
@@ -70,7 +87,7 @@ object ToolSchemas {
                 )
             )
 
-            // Direct tools (10)
+            // Direct & Full Device Control tools (18)
             add(
                 fn(
                     "open_app",
@@ -81,10 +98,70 @@ object ToolSchemas {
             )
             add(
                 fn(
+                    "list_apps",
+                    "List installed non-blocked app names, optionally filtered by query.",
+                    mapOf("query" to prop("string", "Optional partial app name filter"))
+                )
+            )
+            add(
+                fn(
                     "open_url",
                     "Open an http or https URL directly.",
                     mapOf("url" to prop("string", "Full http or https URL")),
                     required = listOf("url")
+                )
+            )
+            add(
+                fn(
+                    "search_web",
+                    "Search the web directly in the browser.",
+                    mapOf("query" to prop("string", "Search query")),
+                    required = listOf("query")
+                )
+            )
+            add(
+                fn(
+                    "open_settings",
+                    "Open a specific Android system settings page or quick panel.",
+                    mapOf(
+                        "section" to prop(
+                            "string",
+                            "main, wifi, internet, bluetooth, hotspot, airplane, display, sound, volume, battery, storage, location, apps, notifications, accessibility, security, date_time, language, or developer"
+                        )
+                    ),
+                    required = listOf("section")
+                )
+            )
+            add(
+                fn(
+                    "get_device_status",
+                    "Read battery, charging, ringer mode, volumes, lock state, accessibility status, and foreground app.",
+                    emptyMap()
+                )
+            )
+            add(
+                fn(
+                    "set_ringer_mode",
+                    "Change device ringer mode.",
+                    mapOf("mode" to prop("string", "normal, vibrate, or silent")),
+                    required = listOf("mode")
+                )
+            )
+            add(
+                fn(
+                    "set_brightness",
+                    "Set screen brightness percentage or toggle auto brightness.",
+                    mapOf(
+                        "percent" to prop("integer", "Brightness 5 to 100"),
+                        "auto" to prop("boolean", "True to enable adaptive/auto brightness")
+                    )
+                )
+            )
+            add(
+                fn(
+                    "unlock_device",
+                    "Unlock the device when voice matches the enrolled owner voiceprint.",
+                    emptyMap()
                 )
             )
             add(
@@ -145,6 +222,18 @@ object ToolSchemas {
                         "user_confirmed" to prop("boolean", "True only after user explicitly said yes")
                     ),
                     required = listOf("name")
+                )
+            )
+            add(
+                fn(
+                    "send_sms",
+                    "Open a prefilled SMS draft to a contact or number after user confirmation.",
+                    mapOf(
+                        "recipient" to prop("string", "Contact name or phone number"),
+                        "message" to prop("string", "Message text"),
+                        "user_confirmed" to prop("boolean", "True only after user explicitly confirmed")
+                    ),
+                    required = listOf("recipient", "message")
                 )
             )
             add(

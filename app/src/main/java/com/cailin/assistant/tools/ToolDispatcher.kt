@@ -25,11 +25,18 @@ data class ToolAuditEntry(
  */
 class ToolDispatcher(
     context: Context,
-    preferences: CailinPreferences
+    preferences: CailinPreferences,
+    unlockHelper: DeviceUnlockHelper,
+    recentPcmProvider: () -> ByteArray
 ) {
     private val inspector = ScreenInspector(context.applicationContext)
     private val screenActions = ScreenActions(context.applicationContext, inspector)
-    private val directTools = DirectTools(context.applicationContext, preferences)
+    private val directTools = DirectTools(
+        context = context.applicationContext,
+        preferences = preferences,
+        unlockHelper = unlockHelper,
+        recentPcmProvider = recentPcmProvider
+    )
 
     private val cancelled = AtomicBoolean(false)
     private val stepCount = AtomicInteger(0)
@@ -122,10 +129,27 @@ class ToolDispatcher(
             direction = args.str("direction", "down"),
             amount = args.double("amount", 0.6)
         )
+        "swipe" -> screenActions.swipe(
+            startXPct = args.double("start_x", 50.0),
+            startYPct = args.double("start_y", 75.0),
+            endXPct = args.double("end_x", 50.0),
+            endYPct = args.double("end_y", 25.0),
+            durationMs = args.int("duration_ms", 260)
+        )
         "press_key" -> screenActions.pressKey(args.str("key"))
         "wait" -> screenActions.waitMs(args.int("ms", 500).toLong())
         "open_app" -> directTools.openApp(args.str("app_name"))
+        "list_apps" -> directTools.listApps(args.str("query"))
         "open_url" -> directTools.openUrl(args.str("url"))
+        "search_web" -> directTools.searchWeb(args.str("query"))
+        "open_settings" -> directTools.openSettings(args.str("section"))
+        "get_device_status" -> directTools.getDeviceStatus()
+        "set_ringer_mode" -> directTools.setRingerMode(args.str("mode"))
+        "set_brightness" -> directTools.setBrightness(
+            percent = if (args.has("percent") && !args.get("percent").isJsonNull) args.int("percent", 50) else null,
+            auto = if (args.has("auto") && !args.get("auto").isJsonNull) args.bool("auto", false) else null
+        )
+        "unlock_device" -> directTools.unlockDevice()
         "media_control" -> directTools.mediaControl(args.str("action"))
         "set_volume" -> directTools.setVolume(
             percent = if (args.has("percent") && !args.get("percent").isJsonNull) args.int("percent", 50) else null,
@@ -145,6 +169,11 @@ class ToolDispatcher(
             name = args.str("name"),
             userConfirmed = args.bool("user_confirmed", false)
         )
+        "send_sms" -> directTools.sendSms(
+            recipient = args.str("recipient"),
+            message = args.str("message"),
+            userConfirmed = args.bool("user_confirmed", false)
+        )
         "set_voice" -> directTools.setVoice(args.str("name"), onVoiceSwitchRequested)
         "task_done" -> {
             stepCount.set(0)
@@ -161,6 +190,7 @@ class ToolDispatcher(
             "tap" -> "$name:${args.int("number", -1)}:${args.str("label")}"
             "type_text" -> "$name:${args.int("number", -1)}:${args.str("label")}"
             "scroll" -> "$name:${args.str("direction")}"
+            "swipe" -> "$name:${args.double("start_x", 0.0)}:${args.double("start_y", 0.0)}"
             "press_key" -> "$name:${args.str("key")}"
             "open_app" -> "$name:${args.str("app_name")}"
             else -> ""

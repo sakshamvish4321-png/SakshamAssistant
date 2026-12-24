@@ -1,30 +1,45 @@
 package com.cailin.assistant.tools
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
+import com.cailin.assistant.service.CailinAccessibilityService
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Direct Android tools that avoid unnecessary screen taps.
+ * Direct Android tools that avoid unnecessary screen taps and provide
+ * full device control alongside Voice Match unlock.
  */
 class DirectTools(
     private val context: Context,
-    private val preferences: CailinPreferences
+    private val preferences: CailinPreferences,
+    private val unlockHelper: DeviceUnlockHelper,
+    private val recentPcmProvider: () -> ByteArray
 ) {
     private val confirmedNumbers = ConcurrentHashMap.newKeySet<String>()
+    private val confirmedSmsTargets = ConcurrentHashMap.newKeySet<String>()
 
     fun openApp(appName: String): JsonObject {
         val clean = appName.trim()
@@ -59,6 +74,32 @@ class DirectTools(
         }.getOrElse { err("open_failed", "Could not launch '$clean'.") }
     }
 
+    fun listApps(query: String): JsonObject {
+        val pm = context.packageManager
+        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val filter = query.trim().lowercase()
+        val names = pm.queryIntentActivities(launchIntent, 0)
+            .mapNotNull { info ->
+                val pkg = info.activityInfo.packageName
+                val label = info.loadLabel(pm).toString().trim()
+                if (label.isEmpty() || BlockedApps.isBlockedPackage(pkg) || BlockedApps.isBlockedAppName(label)) {
+                    null
+                } else {
+                    label
+                }
+            }
+            .distinct()
+            .filter { filter.isEmpty() || it.lowercase().contains(filter) }
+            .sorted()
+            .take(40)
+
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", names.size)
+            add("apps", JsonArray().apply { names.forEach { add(it) } })
+        }
+    }
+
     fun openUrl(url: String): JsonObject {
         val trimmed = url.trim()
         val uri = runCatching { Uri.parse(trimmed) }.getOrNull()
@@ -73,6 +114,212 @@ class DirectTools(
             context.startActivity(intent)
             ok("opened url")
         }.getOrElse { err("open_failed", "No browser available for that URL.") }
+    }
+
+    fun searchWeb(query: String): JsonObject {
+        val clean = query.trim()
+        if (clean.isEmpty()) return err("invalid_query", "Provide a search query.")
+        val url = "https://www.google.com/search?q=${Uri.encode(clean)}"
+        return openUrl(url)
+    }
+
+    fun openSettings(section: String): JsonObject {
+        val key = section.trim().lowercase()
+        val action = when (key) {
+            "", "main", "settings" -> Settings.ACTION_SETTINGS
+            "wifi", "wi-fi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Settings.Panel.ACTION_WIFI
+            } else {
+                Settings.ACTION_WIFI_SETTINGS
+            }
+            "internet", "mobile_data", "data" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+            } else {
+                Settings.ACTION_WIRELESS_SETTINGS
+            }
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "hotspot", "tether" -> Settings.ACTION_WIRELESS_SETTINGS
+            "airplane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            "display", "brightness" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound", "ringer" -> Settings.ACTION_SOUND_SETTINGS
+            "volume" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Settings.Panel.ACTION_VOLUME
+            } else {
+                Settings.ACTION_SOUND_SETTINGS
+            }
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "location", "gps" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "apps", "applications" -> Settings.ACTION_APPLICATION_SETTINGS
+            "notifications" -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "security" -> Settings.ACTION_SECURITY_SETTINGS
+            "date", "time", "date_time" -> Settings.ACTION_DATE_SETTINGS
+            "language" -> Settings.ACTION_LOCALE_SETTINGS
+            "developer" -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+
+        val intent = Intent(action).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            ok("opened ${key.ifEmpty { "main" }} settings")
+        }.getOrElse {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                ok("opened settings")
+            }.getOrElse {
+                err("settings_failed", "Could not open settings screen.")
+            }
+        }
+    }
+
+    fun getDeviceStatus(): JsonObject {
+        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val batteryPct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val ringerMode = when (audio.ringerMode) {
+            AudioManager.RINGER_MODE_SILENT -> "silent"
+            AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+            else -> "normal"
+        }
+        fun streamPct(stream: Int): Int {
+            val max = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+            return (audio.getStreamVolume(stream) * 100) / max
+        }
+
+        val wifiEnabled = runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wm.isWifiEnabled
+        }.getOrNull()
+
+        val bluetoothEnabled = runCatching {
+            val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+            val adapter: BluetoothAdapter? = bm.adapter
+            adapter?.isEnabled
+        }.getOrNull()
+
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        val foregroundPkg = CailinAccessibilityService.instance?.foregroundPackage.orEmpty()
+
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("battery_percent", batteryPct)
+            addProperty("charging", charging)
+            addProperty("ringer_mode", ringerMode)
+            addProperty("volume_media_pct", streamPct(AudioManager.STREAM_MUSIC))
+            addProperty("volume_ring_pct", streamPct(AudioManager.STREAM_RING))
+            addProperty("volume_alarm_pct", streamPct(AudioManager.STREAM_ALARM))
+            if (wifiEnabled != null) addProperty("wifi_enabled", wifiEnabled)
+            if (bluetoothEnabled != null) addProperty("bluetooth_enabled", bluetoothEnabled)
+            addProperty("screen_locked", km.isKeyguardLocked)
+            addProperty("device_secure", km.isDeviceSecure)
+            addProperty("accessibility_connected", CailinAccessibilityService.isConnected())
+            addProperty("voice_match_enrolled", unlockHelper.isVoicePrintEnrolled())
+            addProperty("voice_match_unlock_enabled", unlockHelper.isVoiceMatchUnlockEnabled())
+            addProperty("foreground_package", foregroundPkg)
+        }
+    }
+
+    fun setRingerMode(mode: String): JsonObject {
+        val target = when (mode.trim().lowercase()) {
+            "normal", "ring", "sound" -> AudioManager.RINGER_MODE_NORMAL
+            "vibrate" -> AudioManager.RINGER_MODE_VIBRATE
+            "silent", "mute", "dnd" -> AudioManager.RINGER_MODE_SILENT
+            else -> return err("invalid_mode", "Use normal, vibrate, or silent.")
+        }
+
+        if (target == AudioManager.RINGER_MODE_SILENT) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (!nm.isNotificationPolicyAccessGranted) {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+                return err(
+                    "needs_dnd_permission",
+                    "Opened Do Not Disturb access settings. Ask the user to allow Cailin, or use vibrate mode."
+                )
+            }
+        }
+
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        return runCatching {
+            audio.ringerMode = target
+            ok("ringer mode set to ${mode.trim().lowercase()}")
+        }.getOrElse {
+            err("ringer_failed", "Could not change ringer mode on this device.")
+        }
+    }
+
+    fun setBrightness(percent: Int?, auto: Boolean?): JsonObject {
+        if (!Settings.System.canWrite(context)) {
+            runCatching {
+                val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+            return err(
+                "needs_write_settings",
+                "Opened Modify System Settings for Cailin. Ask user to allow it, or open quick_settings to adjust the brightness slider."
+            )
+        }
+
+        val resolver = context.contentResolver
+        return runCatching {
+            if (auto == true) {
+                Settings.System.putInt(
+                    resolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                )
+                return@runCatching ok("auto brightness on")
+            }
+            if (auto == false || percent != null) {
+                Settings.System.putInt(
+                    resolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                )
+            }
+            if (percent != null) {
+                val pct = percent.coerceIn(5, 100)
+                val value = ((pct / 100f) * 255f).toInt().coerceIn(10, 255)
+                Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, value)
+                ok("brightness set to $pct%")
+            } else {
+                ok("auto brightness off")
+            }
+        }.getOrElse {
+            err("brightness_failed", "Could not change brightness.")
+        }
+    }
+
+    fun unlockDevice(): JsonObject {
+        val outcome = unlockHelper.attemptUnlock(recentPcmProvider())
+        return JsonObject().apply {
+            addProperty("ok", outcome.ok)
+            addProperty("unlocked", outcome.unlocked)
+            addProperty("voice_matched", outcome.voiceMatched)
+            addProperty("score", outcome.score)
+            addProperty("awaiting_secure_lock", outcome.awaitingSecureLock)
+            if (outcome.error.isNotEmpty()) addProperty("error", outcome.error)
+            addProperty("message", outcome.message)
+        }
     }
 
     fun mediaControl(action: String): JsonObject {
@@ -196,6 +443,42 @@ class DirectTools(
             context.startActivity(callIntent)
             ok("calling ${resolved.first}")
         }.getOrElse { err("call_failed", "Could not start the call.") }
+    }
+
+    fun sendSms(recipient: String, message: String, userConfirmed: Boolean): JsonObject {
+        val target = recipient.trim()
+        val body = message.trim()
+        if (target.isEmpty() || body.isEmpty()) {
+            return err("invalid_sms", "Provide both recipient and message text.")
+        }
+        if (BlockedApps.containsLuhnCardNumber(body)) {
+            return err("blocked_text", "Never include card numbers in messages.")
+        }
+
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            PermissionProxyActivity.requestBlocking(context, arrayOf(Manifest.permission.READ_CONTACTS))
+        }
+
+        val resolved = resolvePhoneNumber(target)
+            ?: return err("contact_not_found", "Could not find a matching contact for '$target'.")
+
+        val normalizedKey = resolved.second.filter { it.isDigit() }
+        if (!userConfirmed && normalizedKey !in confirmedSmsTargets) {
+            return err(
+                "needs_confirmation",
+                "Ask the user to confirm texting ${resolved.first} before passing user_confirmed=true."
+            )
+        }
+        confirmedSmsTargets.add(normalizedKey)
+
+        val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(resolved.second)}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra("sms_body", body)
+        }
+        return runCatching {
+            context.startActivity(smsIntent)
+            ok("opened message draft to ${resolved.first}")
+        }.getOrElse { err("sms_failed", "Could not open messaging app.") }
     }
 
     fun setVoice(name: String, onVoiceSwitchRequested: (String) -> Unit): JsonObject {
