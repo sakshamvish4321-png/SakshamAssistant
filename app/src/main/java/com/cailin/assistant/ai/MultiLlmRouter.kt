@@ -4,7 +4,7 @@ import android.util.Base64
 import com.cailin.assistant.data.AiRoutingMode
 import com.cailin.assistant.data.ApiKeyStore
 import com.cailin.assistant.data.LlmProviderStore
-import com.cailin.assistant.ai.LlmProviderType
+import com.cailin.assistant.data.LlmProviderType
 import com.cailin.assistant.data.LlmRouterConfig
 import com.cailin.assistant.engine.NetworkMonitor
 import com.cailin.assistant.llm.LocalLlmEngine
