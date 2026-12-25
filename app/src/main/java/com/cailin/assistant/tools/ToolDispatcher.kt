@@ -2,11 +2,16 @@ package com.cailin.assistant.tools
 
 import android.content.Context
 import com.google.gson.JsonObject
+import com.cailin.assistant.agent.AutonomousAgentEngine
+import com.cailin.assistant.agent.WorkflowAndSchedulerStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
+import com.cailin.assistant.data.ChatHistoryStore
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
+import com.cailin.assistant.system.ReminderStore
+import com.cailin.assistant.web.WebIntelligenceClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,6 +37,11 @@ class ToolDispatcher(
     private val securityStore: SecurityStore,
     memoryStore: MemoryStore,
     personalizationStore: PersonalizationStore,
+    chatHistoryStore: ChatHistoryStore,
+    reminderStore: ReminderStore,
+    workflowStore: WorkflowAndSchedulerStore,
+    agentEngineProvider: () -> AutonomousAgentEngine,
+    webClient: WebIntelligenceClient,
     unlockHelper: DeviceUnlockHelper,
     recentPcmProvider: () -> ByteArray
 ) {
@@ -43,6 +53,11 @@ class ToolDispatcher(
         securityStore = securityStore,
         memoryStore = memoryStore,
         personalizationStore = personalizationStore,
+        chatHistoryStore = chatHistoryStore,
+        reminderStore = reminderStore,
+        workflowStore = workflowStore,
+        agentEngineProvider = agentEngineProvider,
+        webClient = webClient,
         unlockHelper = unlockHelper,
         recentPcmProvider = recentPcmProvider
     )
@@ -104,11 +119,16 @@ class ToolDispatcher(
             return error("stuck", "Same action repeated 3 times. Try something different or stop.")
         }
 
-        val result = withTimeoutOrNull(CailinConstants.TOOL_TIMEOUT_MS) {
+        val timeoutMs = if (name in setOf("web_search", "analyze_webpage", "get_weather", "get_news")) {
+            15_000L
+        } else {
+            CailinConstants.TOOL_TIMEOUT_MS
+        }
+        val result = withTimeoutOrNull(timeoutMs) {
             withContext(Dispatchers.IO) {
                 execute(name, args, onVoiceSwitchRequested)
             }
-        } ?: error("timeout", "Tool timed out after 5 seconds.")
+        } ?: error("timeout", "Tool timed out.")
 
         val ok = result.get("ok")?.asBoolean == true
         record(name, ok)
@@ -195,6 +215,21 @@ class ToolDispatcher(
         "forget_memory" -> directTools.forgetMemory(args.str("query"))
         "set_private_mode" -> directTools.setPrivateMode(args.bool("enabled", true))
         "run_custom_command" -> directTools.runCustomCommand(args.str("trigger"))
+        "search_memories" -> directTools.searchMemories(args.str("query"))
+        "web_search" -> directTools.webSearchLive(args.str("query"))
+        "analyze_webpage" -> directTools.analyzeWebpage(args.str("url"), args.str("question"))
+        "get_weather" -> directTools.getWeather(args.str("city"))
+        "get_news" -> directTools.getNews(args.str("topic"))
+        "create_reminder" -> directTools.createReminder(
+            title = args.str("title"),
+            delayMinutes = args.int("delay_minutes", 5).toLong()
+        )
+        "list_reminders" -> directTools.listReminders()
+        "complete_reminder" -> directTools.completeReminder(args.str("id"))
+        "get_notifications" -> directTools.getNotifications()
+        "read_clipboard" -> directTools.readClipboard()
+        "search_files" -> directTools.searchFiles(args.str("query"))
+        "run_workflow" -> directTools.runWorkflow(args.str("name"))
         "task_done" -> {
             stepCount.set(0)
             JsonObject().apply {

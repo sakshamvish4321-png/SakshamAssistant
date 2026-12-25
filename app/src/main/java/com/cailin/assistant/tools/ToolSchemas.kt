@@ -286,6 +286,104 @@ object ToolSchemas {
             )
             add(
                 fn(
+                    "search_memories",
+                    "Semantically search encrypted local memories and knowledge base.",
+                    mapOf("query" to prop("string", "Question or topic to look up")),
+                    required = listOf("query")
+                )
+            )
+            add(
+                fn(
+                    "web_search",
+                    "Search the live web and return cited answers.",
+                    mapOf("query" to prop("string", "Search query")),
+                    required = listOf("query")
+                )
+            )
+            add(
+                fn(
+                    "analyze_webpage",
+                    "Fetch and summarize a webpage URL.",
+                    mapOf(
+                        "url" to prop("string", "Webpage URL"),
+                        "question" to prop("string", "What to extract or summarize")
+                    ),
+                    required = listOf("url")
+                )
+            )
+            add(
+                fn(
+                    "get_weather",
+                    "Get live weather and 3-day outlook for a city.",
+                    mapOf("city" to prop("string", "City name")),
+                    required = listOf("city")
+                )
+            )
+            add(
+                fn(
+                    "get_news",
+                    "Fetch latest news headlines by topic.",
+                    mapOf("topic" to prop("string", "Topic such as world, tech, sports, india"))
+                )
+            )
+            add(
+                fn(
+                    "create_reminder",
+                    "Create a local reminder notification after N minutes.",
+                    mapOf(
+                        "title" to prop("string", "Reminder text"),
+                        "delay_minutes" to prop("integer", "Minutes from now (minimum 1)")
+                    ),
+                    required = listOf("title", "delay_minutes")
+                )
+            )
+            add(
+                fn(
+                    "list_reminders",
+                    "List pending and completed reminders.",
+                    emptyMap()
+                )
+            )
+            add(
+                fn(
+                    "complete_reminder",
+                    "Mark a reminder completed by id.",
+                    mapOf("id" to prop("string", "Reminder id")),
+                    required = listOf("id")
+                )
+            )
+            add(
+                fn(
+                    "get_notifications",
+                    "Read recent non-banking notifications if notification access is granted.",
+                    emptyMap()
+                )
+            )
+            add(
+                fn(
+                    "read_clipboard",
+                    "Read current non-sensitive clipboard text when user asks.",
+                    emptyMap()
+                )
+            )
+            add(
+                fn(
+                    "search_files",
+                    "Search device files by name.",
+                    mapOf("query" to prop("string", "Filename keyword")),
+                    required = listOf("query")
+                )
+            )
+            add(
+                fn(
+                    "run_workflow",
+                    "Trigger a saved smart multi-step workflow by name.",
+                    mapOf("name" to prop("string", "Workflow name or trigger")),
+                    required = listOf("name")
+                )
+            )
+            add(
+                fn(
                     "task_done",
                     "Mark the current multi-step task complete once proven on screen.",
                     mapOf("summary" to prop("string", "One short sentence summarizing the proven result")),

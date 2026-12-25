@@ -1,12 +1,17 @@
-# Cailin Voice Assistant (Android v2.0.0)
+# Cailin Voice Assistant (Android v3.0.0)
 
-Native Kotlin + Jetpack Compose Android voice assistant (`com.cailin.assistant`) with Advanced Personalization and Security & Privacy:
+Native Kotlin + Jetpack Compose Android AI assistant (`com.cailin.assistant`) combining Real-Time Voice, Offline `llama.cpp` Engine, Multi-LLM Intelligence, Multimodal Analysis, Autonomous Agent, Developer Studio, Internet Intelligence, Personalization, and Security & Privacy:
 
-- **Strict Minimal Design + Custom Themes:** Default pure `#000000` / `#FFFFFF` / `#808080` with `1 px` hairline dividers, plus optional `Midnight`, `Emerald`, `Amber Noir`, `Crimson`, and `Custom Accent` themes.
-- **Dynamic 3D AI Orb:** 700-dot Fibonacci sphere supporting `Classic`, `Pulse`, `Vortex`, and `Minimal` styles with `Monochrome`, `Accent`, or `Reactive` coloring and adjustable motion speed.
-- **Advanced Personalization:** Custom AI Personality presets + custom prompt, 8 Gemini voices + live preview, Custom Wake Words alongside `"hey cailin"`, Personalized Greetings, Language Preferences, Custom Commands, and toggleable Home Personalized Dashboard.
-- **Security & Privacy:** AES-256-GCM `EncryptedVault` + `EncryptedSharedPreferences`, Biometric App Lock (Fingerprint/Face/Device PIN + configurable timeout), Secure API Key Storage (with optional biometric gate), Permission Management, Private Conversation Mode, Encrypted Memory Management, Data Export (JSON or passphrase-encrypted `.cailin`), Granular/Full Data Deletion, and Sensitive Action Confirmation gates.
-- **Gemini Live & Voice Match:** Low-latency WebSocket (`models/gemini-3.1-flash-live-preview`), 16 kHz mic PCM with AEC/NS, 24 kHz low-latency playback, offline Vosk wake word (`vosk-model-small-en-us-0.15`), MFCC voice-match unlock, and full `CailinAccessibilityService` device control.
+- **1. Advanced AI Intelligence:** Multi-LLM Router (`Gemini`, `OpenAI`, `Claude`, `Custom OpenAI-compatible`, `Local llama.cpp`), Smart Model Selection, Automatic Failover, Advanced Reasoning Mode, Long-Term Context & Rolling Summarization, Context-Aware Suggestions, and Preference Learning.
+- **2. Advanced Voice Intelligence:** Real-time Gemini Live 3.1 Flash voice (`Kore` + 7 voices), Offline Vosk STT + Android STT, Offline Female TTS, Emotion-Aware Speech, Acoustic VAD + Barge-in, Optional Speaker Verification, and Custom Wake Word (`"hey cailin"` + custom phrases).
+- **3. Autonomous AI Agent:** AI Task Planner, Multi-Step Execution with Live Progress, Smart Workflows, WorkManager Scheduled AI Tasks, Browser/Accessibility Automation, and User Approval before Sensitive Actions.
+- **4. Advanced Memory System:** Encrypted Short-Term & Long-Term Memory, Conversation Summarization, On-Device Semantic Vector Search, Editable User Profile, Local Knowledge Base, and JSON Import/Export.
+- **5. Multimodal Intelligence:** Image Recognition, Live CameraX Analysis, On-Device ML Kit OCR, Native `PdfRenderer` PDF Intelligence, Audio Understanding, Video Keyframe Summarization, and Multi-File Upload.
+- **6. Android System Integration:** App Launching, Accessibility Control, Permission-Based Notification Understanding, Battery/Device Status, Clipboard Assistance, WorkManager Reminders, Alarms/Timers, MediaStore File Search, and Share-to-Cailin Integration.
+- **7. Developer Intelligence:** AI Coding Assistant, Code Gen/Debug/Docs, Terminal Assistant, GitHub Repo & Tree Analysis, REST API Tester, and Error Log Analyzer.
+- **8. Internet Intelligence:** Real-Time Web Search with Citations, Website Content Analysis, Fact Verification, News RSS Intelligence, Open-Meteo Weather, and Smart Translation.
+- **9. Offline AI Engine:** Native `arm64-v8a` `llama.cpp` GGUF inference (`Qwen2.5-0.5B`, `SmolLM2-360M`, `Llama-3.2-1B`, or local `.gguf` import), Local Vector RAG, Offline Voice/TTS, and Automatic Online/Offline Switching.
+- **10 & 11. Personalization & Security:** Custom AI Personality, Themes & Dynamic Orb, Personalized Dashboard, AES-256-GCM EncryptedVault, Biometric App Lock, Private Conversation Mode, Data Export/Deletion, and Sensitive Action Gates.
 
 ## How to Build the APK
 

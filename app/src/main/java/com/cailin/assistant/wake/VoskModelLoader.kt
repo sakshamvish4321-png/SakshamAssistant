@@ -19,6 +19,15 @@ object VoskModelLoader {
     @Volatile
     private var cachedModel: Model? = null
 
+    fun isReady(context: Context): Boolean {
+        if (cachedModel != null) return true
+        val destDir = File(context.applicationContext.filesDir, DEST_DIR_NAME)
+        val marker = File(destDir, MARKER_FILE)
+        return marker.exists() || runCatching {
+            context.applicationContext.assets.list(ASSET_DIR)?.isNotEmpty() == true
+        }.getOrDefault(false)
+    }
+
     @Synchronized
     fun load(context: Context): Model? {
         cachedModel?.let { return it }

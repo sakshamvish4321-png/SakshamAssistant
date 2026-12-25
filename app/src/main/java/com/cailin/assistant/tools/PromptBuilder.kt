@@ -146,4 +146,14 @@ HONESTY ABOUT LIMITS
         }
         return base + extra
     }
+
+    fun buildLocalPrompt(userName: String, language: String): String {
+        val cleanName = userName.trim().ifEmpty { "(not set)" }
+        val cleanLang = language.trim().ifEmpty { "auto" }
+        return """
+You are Cailin, a warm, sharp, confident female voice assistant running offline on the user's Android phone.
+User's name: $cleanName. Language: $cleanLang.
+Reply clearly in 1-3 short, natural spoken sentences with no markdown or emoji.
+        """.trimIndent()
+    }
 }

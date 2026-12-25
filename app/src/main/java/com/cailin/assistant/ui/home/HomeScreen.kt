@@ -65,6 +65,7 @@ fun HomeScreen(
     customCommands: List<CustomCommand> = emptyList(),
     onRunCommand: (CustomCommand) -> Unit = {},
     onTogglePrivateMode: () -> Unit = {},
+    onOpenWorkspace: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOrbTap: () -> Unit,
     onAcceptBatteryPrompt: () -> Unit,
@@ -116,19 +117,34 @@ fun HomeScreen(
             }
         }
 
-        Text(
-            text = "settings",
-            style = CailinTextStyles.actionMono,
-            color = palette.secondary,
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .clickable(
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "workspace",
+                style = CailinTextStyles.actionMono,
+                color = palette.secondary,
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onOpenWorkspace
+                )
+            )
+            Text(
+                text = "settings",
+                style = CailinTextStyles.actionMono,
+                color = palette.secondary,
+                modifier = Modifier.clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onOpenSettings
                 )
-                .padding(horizontal = 24.dp, vertical = 20.dp)
-        )
+            )
+        }
 
         Column(
             modifier = Modifier

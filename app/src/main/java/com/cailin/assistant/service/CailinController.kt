@@ -4,27 +4,46 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import com.cailin.assistant.agent.AutonomousAgentEngine
+import com.cailin.assistant.agent.WorkflowAndSchedulerStore
+import com.cailin.assistant.ai.ChatTurnInput
+import com.cailin.assistant.ai.LlmReply
+import com.cailin.assistant.ai.MediaAttachmentPayload
+import com.cailin.assistant.ai.MultiLlmRouter
 import com.cailin.assistant.audio.VoicePreviewPlayer
 import com.cailin.assistant.data.ApiKeyStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
+import com.cailin.assistant.data.ChatHistoryStore
 import com.cailin.assistant.data.CommandActionType
 import com.cailin.assistant.data.CustomCommand
 import com.cailin.assistant.data.DataBackupManager
 import com.cailin.assistant.data.DeletionScope
 import com.cailin.assistant.data.EncryptedVault
+import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
+import com.cailin.assistant.data.VoiceEnginePolicy
 import com.cailin.assistant.data.VoicePrintStore
-import com.google.gson.JsonObject
+import com.cailin.assistant.dev.DeveloperIntelligence
+import com.cailin.assistant.engine.NetworkMonitor
 import com.cailin.assistant.live.LiveVoiceSession
+import com.cailin.assistant.llm.LocalLlmEngine
+import com.cailin.assistant.llm.ModelManager
+import com.cailin.assistant.multimodal.MultimodalProcessor
+import com.cailin.assistant.system.ReminderStore
 import com.cailin.assistant.tools.DeviceUnlockHelper
+import com.cailin.assistant.tools.PromptBuilder
 import com.cailin.assistant.tools.ToolDispatcher
 import com.cailin.assistant.ui.orb.OrbState
+import com.cailin.assistant.voice.EmotionAnalyzer
+import com.cailin.assistant.voice.LocalVoiceSession
 import com.cailin.assistant.wake.VoiceMatchResult
 import com.cailin.assistant.wake.VoiceMatcher
 import com.cailin.assistant.wake.WakeWordEngine
+import com.cailin.assistant.web.WebIntelligenceClient
+import com.google.gson.JsonObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +71,24 @@ class CailinController private constructor(context: Context) {
     val securityStore = SecurityStore(encryptedVault)
     val memoryStore = MemoryStore(encryptedVault)
     val personalizationStore = PersonalizationStore(encryptedVault, preferences)
+    val llmProviderStore = LlmProviderStore(encryptedVault)
+    val chatHistoryStore = ChatHistoryStore(encryptedVault, securityStore, memoryStore)
+    val reminderStore = ReminderStore(appContext, encryptedVault)
+    val workflowStore = WorkflowAndSchedulerStore(appContext, encryptedVault)
+    val networkMonitor = NetworkMonitor(appContext)
+    val localLlmEngine = LocalLlmEngine(appContext)
+    val modelManager = ModelManager(appContext, scope)
+    val multiLlmRouter = MultiLlmRouter(
+        apiKeyStore = apiKeyStore,
+        providerStore = llmProviderStore,
+        networkMonitor = networkMonitor,
+        localLlmEngine = localLlmEngine,
+        modelManager = modelManager
+    )
+    val multimodalProcessor = MultimodalProcessor(appContext)
+    val webClient = WebIntelligenceClient(multiLlmRouter)
+    val devIntelligence = DeveloperIntelligence(multiLlmRouter, llmProviderStore)
+
     val voicePrintStore = VoicePrintStore(appContext)
     val dataBackupManager = DataBackupManager(
         context = appContext,
@@ -66,12 +103,21 @@ class CailinController private constructor(context: Context) {
     val unlockHelper = DeviceUnlockHelper(appContext, voicePrintStore)
 
     private lateinit var liveSession: LiveVoiceSession
+    private lateinit var localVoiceSession: LocalVoiceSession
+    lateinit var agentEngine: AutonomousAgentEngine
+        private set
+
     val toolDispatcher = ToolDispatcher(
         context = appContext,
         preferences = preferences,
         securityStore = securityStore,
         memoryStore = memoryStore,
         personalizationStore = personalizationStore,
+        chatHistoryStore = chatHistoryStore,
+        reminderStore = reminderStore,
+        workflowStore = workflowStore,
+        agentEngineProvider = { agentEngine },
+        webClient = webClient,
         unlockHelper = unlockHelper,
         recentPcmProvider = {
             if (::liveSession.isInitialized) liveSession.getRecentMicPcm() else ByteArray(0)
@@ -94,6 +140,7 @@ class CailinController private constructor(context: Context) {
     private var errorJob: Job? = null
     private var transientErrorActive = false
     private var liveSessionActive = false
+    private var localSessionActive = false
 
     private val wakeWordEngine = WakeWordEngine(
         context = appContext,
@@ -105,6 +152,7 @@ class CailinController private constructor(context: Context) {
     }
 
     init {
+        agentEngine = AutonomousAgentEngine(scope, multiLlmRouter, toolDispatcher)
         liveSession = LiveVoiceSession(
             context = appContext,
             scope = scope,
@@ -129,6 +177,34 @@ class CailinController private constructor(context: Context) {
             onEnded = {
                 synchronized(micTransitionLock) {
                     liveSessionActive = false
+                }
+                _orbState.value = OrbState.STANDBY
+                refreshStatusText()
+                ensureWakeWordState()
+            }
+        )
+        localVoiceSession = LocalVoiceSession(
+            context = appContext,
+            scope = scope,
+            preferences = preferences,
+            localLlmEngine = localLlmEngine,
+            modelManager = modelManager,
+            chatHistoryStore = chatHistoryStore,
+            toolDispatcher = toolDispatcher,
+            onState = { state ->
+                _orbState.value = state
+                refreshStatusText()
+            },
+            onAudioLevel = { level ->
+                _audioLevel.value = level
+            },
+            onTranscriptUpdate = {},
+            onTransientError = { message ->
+                showTransientError(message)
+            },
+            onEnded = {
+                synchronized(micTransitionLock) {
+                    localSessionActive = false
                 }
                 _orbState.value = OrbState.STANDBY
                 refreshStatusText()
@@ -165,7 +241,7 @@ class CailinController private constructor(context: Context) {
     fun ensureWakeWordState() {
         scope.launch {
             synchronized(micTransitionLock) {
-                if (liveSessionActive || !preferences.isWakeWordEnabled() || !hasMicPermission()) {
+                if (liveSessionActive || localSessionActive || !preferences.isWakeWordEnabled() || !hasMicPermission()) {
                     wakeWordEngine.stop()
                     return@synchronized
                 }
@@ -203,7 +279,31 @@ class CailinController private constructor(context: Context) {
             showTransientError("allow microphone permission")
             return
         }
+        val policy = llmProviderStore.current().voiceEnginePolicy
+        val online = networkMonitor.isCurrentlyOnline()
         val key = apiKeyStore.getKey()
+
+        val shouldUseOffline = when (policy) {
+            VoiceEnginePolicy.OFFLINE_LOCAL -> true
+            VoiceEnginePolicy.ONLINE_LIVE -> false
+            VoiceEnginePolicy.AUTO_SWITCH -> !online || (key.isEmpty() && modelManager.isModelInstalled())
+        }
+
+        if (shouldUseOffline) {
+            if (!modelManager.isModelInstalled()) {
+                showTransientError(if (online) "add api key or local model" else "offline: install local model in workspace")
+                return
+            }
+            voicePreviewPlayer.stop()
+            synchronized(micTransitionLock) {
+                if (liveSessionActive || localSessionActive) return
+                wakeWordEngine.stop()
+                localSessionActive = true
+            }
+            localVoiceSession.start()
+            return
+        }
+
         if (key.isEmpty()) {
             _orbState.value = OrbState.STANDBY
             refreshStatusText()
@@ -212,12 +312,80 @@ class CailinController private constructor(context: Context) {
 
         voicePreviewPlayer.stop()
         synchronized(micTransitionLock) {
-            if (liveSessionActive) return
+            if (liveSessionActive || localSessionActive) return
             // Release wake word mic synchronously BEFORE live session opens AudioRecord.
             wakeWordEngine.stop()
             liveSessionActive = true
         }
         liveSession.start(key, initialPrompt)
+    }
+
+    suspend fun sendWorkspaceMessage(
+        userText: String,
+        attachments: List<MediaAttachmentPayload> = emptyList(),
+        extractedContext: String = "",
+        forceReasoning: Boolean = false
+    ): LlmReply {
+        val clean = userText.trim()
+        val combinedPrompt = if (extractedContext.isNotBlank()) {
+            "$clean\n\n[Attached Context / OCR]\n$extractedContext"
+        } else {
+            clean
+        }
+        chatHistoryStore.append("user", clean.ifEmpty { "Analyze attached files" }, source = "workspace")
+
+        val isPrivate = securityStore.current().privateMode
+        val semanticHits = if (isPrivate || clean.isEmpty()) {
+            emptyList()
+        } else {
+            chatHistoryStore.semanticSearch(clean, 4)
+        }
+        val emotion = EmotionAnalyzer.analyze(clean)
+        val profile = chatHistoryStore.profile.value
+        val summary = chatHistoryStore.conversationSummary.value
+        val sysPrompt = buildString {
+            append(
+                PromptBuilder.build(
+                    userName = preferences.getUserName(),
+                    language = preferences.getLanguage(),
+                    personalization = personalizationStore.current(),
+                    memories = if (isPrivate) emptyList() else memoryStore.getAll(),
+                    customCommands = personalizationStore.commands.value,
+                    privateMode = isPrivate
+                )
+            )
+            append("\n\nWORKSPACE CHAT MODE: You may use clean structured text, code blocks, and concise explanations when helpful.")
+            if (emotion != com.cailin.assistant.voice.DetectedEmotion.NEUTRAL) {
+                append("\nDetected user tone: ${emotion.label}. Adapt warmly.")
+            }
+            if (!isPrivate && (profile.bio.isNotBlank() || profile.city.isNotBlank())) {
+                append("\nUser profile: city=${profile.city}, bio=${profile.bio}, interests=${profile.interests}")
+            }
+            if (!isPrivate && summary.isNotBlank()) {
+                append("\nConversation summary: $summary")
+            }
+            if (semanticHits.isNotEmpty()) {
+                append("\nRelevant semantic context:\n")
+                semanticHits.forEach { (txt, _) -> append("- $txt\n") }
+            }
+        }
+
+        val history = chatHistoryStore.messages.value
+            .dropLast(1)
+            .takeLast(10)
+            .map { ChatTurnInput(it.role, it.text) }
+
+        val reply = multiLlmRouter.generate(
+            prompt = combinedPrompt,
+            systemPrompt = sysPrompt,
+            history = history,
+            attachments = attachments,
+            forceReasoning = forceReasoning
+        )
+        if (reply.ok) {
+            chatHistoryStore.append("assistant", reply.text, source = reply.providerUsed.label)
+        }
+        return reply
     }
 
     fun executeCustomCommand(cmd: CustomCommand) {
@@ -246,7 +414,7 @@ class CailinController private constructor(context: Context) {
         scope.launch {
             synchronized(micTransitionLock) {
                 wakeWordEngine.stop()
-                if (!liveSessionActive && preferences.isWakeWordEnabled() && hasMicPermission()) {
+                if (!liveSessionActive && !localSessionActive && preferences.isWakeWordEnabled() && hasMicPermission()) {
                     wakeWordEngine.start()
                 }
             }
@@ -268,8 +436,10 @@ class CailinController private constructor(context: Context) {
         toolDispatcher.cancelAll()
         voicePreviewPlayer.stop()
         liveSession.requestStop()
+        localVoiceSession.stop()
         synchronized(micTransitionLock) {
             liveSessionActive = false
+            localSessionActive = false
         }
         _orbState.value = OrbState.STANDBY
         _taskActive.value = false
@@ -278,7 +448,7 @@ class CailinController private constructor(context: Context) {
     }
 
     fun toggleSessionOnOrbTap() {
-        if (liveSessionActive) {
+        if (liveSessionActive || localSessionActive) {
             stopActiveSessionAndTasks()
         } else {
             startLiveSession()

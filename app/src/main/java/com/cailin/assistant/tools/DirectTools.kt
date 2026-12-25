@@ -23,13 +23,22 @@ import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.cailin.assistant.agent.AutonomousAgentEngine
+import com.cailin.assistant.agent.WorkflowAndSchedulerStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
+import com.cailin.assistant.data.ChatHistoryStore
 import com.cailin.assistant.data.CommandActionType
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
 import com.cailin.assistant.service.CailinAccessibilityService
+import com.cailin.assistant.service.CailinNotificationListener
+import com.cailin.assistant.system.ClipboardHelper
+import com.cailin.assistant.system.FileSearchHelper
+import com.cailin.assistant.system.ReminderStore
+import com.cailin.assistant.web.WebIntelligenceClient
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -42,6 +51,11 @@ class DirectTools(
     private val securityStore: SecurityStore,
     private val memoryStore: MemoryStore,
     private val personalizationStore: PersonalizationStore,
+    private val chatHistoryStore: ChatHistoryStore,
+    private val reminderStore: ReminderStore,
+    private val workflowStore: WorkflowAndSchedulerStore,
+    private val agentEngineProvider: () -> AutonomousAgentEngine,
+    private val webClient: WebIntelligenceClient,
     private val unlockHelper: DeviceUnlockHelper,
     private val recentPcmProvider: () -> ByteArray
 ) {
@@ -569,6 +583,127 @@ class DirectTools(
                 addProperty("message", "Follow this custom command instruction: ${cmd.payload}")
             }
         }
+    }
+
+    fun searchMemories(query: String): JsonObject {
+        val matches = chatHistoryStore.semanticSearch(query, 5)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", matches.size)
+            add("matches", JsonArray().apply {
+                matches.forEach { (text, _) -> add(text) }
+            })
+        }
+    }
+
+    fun webSearchLive(query: String): JsonObject = runBlocking {
+        val summary = webClient.searchAndSummarize(query)
+        JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("summary", summary)
+        }
+    }
+
+    fun analyzeWebpage(url: String, question: String): JsonObject = runBlocking {
+        val summary = webClient.analyzeWebsite(url, question.ifBlank { "Summarize key points" })
+        JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("summary", summary)
+        }
+    }
+
+    fun getWeather(city: String): JsonObject = runBlocking {
+        val report = webClient.fetchWeather(city)
+        JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("location", report.locationLabel)
+            addProperty("summary", report.summary)
+            addProperty("source", report.sourceUrl)
+        }
+    }
+
+    fun getNews(topic: String): JsonObject = runBlocking {
+        val items = webClient.fetchNews(topic.ifBlank { "world" }, 5)
+        JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", items.size)
+            add("headlines", JsonArray().apply {
+                items.forEach { add("${it.title} (${it.link})") }
+            })
+        }
+    }
+
+    fun createReminder(title: String, delayMinutes: Long): JsonObject {
+        val item = reminderStore.addReminder(title, delayMinutes)
+            ?: return err("invalid_reminder", "Provide reminder title and positive minutes.")
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("id", item.id)
+            addProperty("message", "reminder set for $delayMinutes minute(s)")
+        }
+    }
+
+    fun listReminders(): JsonObject {
+        val items = reminderStore.reminders.value
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", items.size)
+            add("reminders", JsonArray().apply {
+                items.forEach {
+                    add("${it.id}: ${it.title} [${if (it.completed) "done" else "pending"}]")
+                }
+            })
+        }
+    }
+
+    fun completeReminder(id: String): JsonObject {
+        reminderStore.markCompleted(id)
+        return ok("reminder updated")
+    }
+
+    fun getNotifications(): JsonObject {
+        if (!CailinNotificationListener.isEnabled(context)) {
+            return err(
+                "notification_access_off",
+                "Notification access is off. User can enable it in Settings -> Security & Privacy -> Permission Management."
+            )
+        }
+        val items = CailinNotificationListener.getRecent(8)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", items.size)
+            add("notifications", JsonArray().apply {
+                items.forEach { add("${it.appLabel}: ${it.title} - ${it.text}") }
+            })
+        }
+    }
+
+    fun readClipboard(): JsonObject {
+        val text = ClipboardHelper.readText(context)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("text", text.ifEmpty { "(clipboard empty)" })
+        }
+    }
+
+    fun searchFiles(query: String): JsonObject {
+        val files = FileSearchHelper.searchFiles(context, query, 10)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", files.size)
+            add("files", JsonArray().apply {
+                files.forEach { add("${it.name} (${it.path})") }
+            })
+        }
+    }
+
+    fun runWorkflow(name: String): JsonObject {
+        val needle = name.trim().lowercase()
+        val wf = workflowStore.workflows.value.firstOrNull {
+            it.enabled && (it.name.equals(needle, true) || it.trigger.lowercase().contains(needle) || it.name.lowercase().contains(needle))
+        } ?: return err("workflow_not_found", "No matching workflow found for '$name'.")
+        agentEngineProvider().runWorkflow(wf)
+        return ok("started workflow ${wf.name}")
     }
 
     private fun resolvePhoneNumber(query: String): Pair<String, String>? {

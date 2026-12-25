@@ -11,6 +11,7 @@ build/
 .kotlin/
 app/build/
 Cailin-debug.apk
+third_party/
 .vosk_tmp.zip
 .vosk_extract/
 

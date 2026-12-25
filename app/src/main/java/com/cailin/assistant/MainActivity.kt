@@ -26,24 +26,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.compose.ui.graphics.toArgb
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import com.cailin.assistant.data.ThemePreset
 import com.cailin.assistant.live.GeminiLiveClient
+import com.cailin.assistant.multimodal.ProcessedAttachment
 import com.cailin.assistant.security.BiometricLockManager
 import com.cailin.assistant.service.CailinAccessibilityService
 import com.cailin.assistant.service.CailinController
 import com.cailin.assistant.service.CailinForegroundService
+import com.cailin.assistant.service.CailinNotificationListener
 import com.cailin.assistant.ui.home.HomeScreen
 import com.cailin.assistant.ui.security.BiometricLockOverlay
 import com.cailin.assistant.ui.settings.PermissionStatusItem
 import com.cailin.assistant.ui.settings.SettingsScreen
 import com.cailin.assistant.ui.theme.CailinTheme
 import com.cailin.assistant.ui.theme.resolveCailinPalette
-import androidx.compose.ui.graphics.toArgb
+import com.cailin.assistant.ui.workspace.WorkspaceScreen
+import kotlinx.coroutines.launch
 
 private enum class AppScreen {
     HOME,
-    SETTINGS
+    SETTINGS,
+    WORKSPACE
 }
 
 class MainActivity : FragmentActivity() {
@@ -56,6 +62,9 @@ class MainActivity : FragmentActivity() {
     private var lockErrorState = mutableStateOf("")
     private var backgroundTimestampMs = mutableLongStateOf(0L)
     private var biometricInFlight = false
+    private var sharedAttachmentsState = mutableStateOf<List<ProcessedAttachment>>(emptyList())
+    private var sharedTextState = mutableStateOf("")
+    private var openWorkspaceFromShare = mutableStateOf(false)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -67,6 +76,34 @@ class MainActivity : FragmentActivity() {
             controller.ensureWakeWordState()
         } else {
             controller.showTransientError("microphone permission denied")
+        }
+    }
+
+    private val multiFilePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@registerForActivityResult
+        lifecycleScope.launch {
+            val processed = uris.take(5).map { controller.multimodalProcessor.processUri(it) }
+            sharedAttachmentsState.value = sharedAttachmentsState.value + processed
+        }
+    }
+
+    private val ggufImportLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                controller.modelManager.importLocalModel(uri)
+            }
+        }
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            controller.showTransientError("camera permission denied")
         }
     }
 
@@ -103,6 +140,7 @@ class MainActivity : FragmentActivity() {
             initialPers.customAccentHex
         )
         requestInitialPermissionsIfNeeded()
+        handleShareIntent(intent)
 
         setContent {
             val darkTheme by controller.preferences.darkTheme.collectAsState()
@@ -129,6 +167,16 @@ class MainActivity : FragmentActivity() {
             val isLocked by isAppLockedState
             val lockError by lockErrorState
             val exportStatus by exportStatusState
+            val sharedAttachments by sharedAttachmentsState
+            val sharedText by sharedTextState
+            val openWorkspaceShare by openWorkspaceFromShare
+
+            LaunchedEffect(openWorkspaceShare) {
+                if (openWorkspaceShare) {
+                    screen = AppScreen.WORKSPACE
+                    openWorkspaceFromShare.value = false
+                }
+            }
 
             LaunchedEffect(darkTheme, personalization.themePreset, personalization.customAccentHex) {
                 applySystemBarContrast(
@@ -195,6 +243,7 @@ class MainActivity : FragmentActivity() {
                                     onTogglePrivateMode = {
                                         controller.securityStore.setPrivateMode(!security.privateMode)
                                     },
+                                    onOpenWorkspace = { screen = AppScreen.WORKSPACE },
                                     onOpenSettings = { screen = AppScreen.SETTINGS },
                                     onOrbTap = {
                                         if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
@@ -370,11 +419,66 @@ class MainActivity : FragmentActivity() {
                                     }
                                 )
                             }
+
+                            AppScreen.WORKSPACE -> {
+                                WorkspaceScreen(
+                                    controller = controller,
+                                    sharedAttachments = sharedAttachments,
+                                    sharedText = sharedText,
+                                    onConsumeShared = {
+                                        sharedAttachmentsState.value = emptyList()
+                                        sharedTextState.value = ""
+                                    },
+                                    onPickFiles = {
+                                        multiFilePickerLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onImportGguf = {
+                                        ggufImportLauncher.launch("*/*")
+                                    },
+                                    hasCameraPermission = { hasPermission(Manifest.permission.CAMERA) },
+                                    onRequestCameraPermission = {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    },
+                                    onBack = { screen = AppScreen.HOME }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleShareIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val action = incoming.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+        val sharedStr = incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        val uris = mutableListOf<Uri>()
+        if (action == Intent.ACTION_SEND) {
+            (incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let { uris.add(it) }
+        } else {
+            incoming.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
+        }
+
+        if (sharedStr.isNotBlank()) {
+            sharedTextState.value = sharedStr
+        }
+        if (uris.isNotEmpty()) {
+            lifecycleScope.launch {
+                val processed = uris.take(5).map { controller.multimodalProcessor.processUri(it) }
+                sharedAttachmentsState.value = sharedAttachmentsState.value + processed
+            }
+        }
+        openWorkspaceFromShare.value = true
     }
 
     override fun onStop() {
@@ -499,6 +603,16 @@ class MainActivity : FragmentActivity() {
                 onManage = {
                     runCatching {
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    }
+                }
+            ),
+            PermissionStatusItem(
+                title = "notification understanding",
+                purpose = "read recent non-banking notifications",
+                granted = CailinNotificationListener.isEnabled(this),
+                onManage = {
+                    runCatching {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }
                 }
             )

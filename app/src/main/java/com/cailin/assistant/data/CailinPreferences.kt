@@ -84,6 +84,17 @@ class CailinPreferences(context: Context) {
         _batteryPromptShown.value = true
     }
 
+    fun isVoiceConversationMode(): Boolean = prefs.getBoolean(KEY_VOICE_CONV_MODE, true)
+    fun setVoiceConversationMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_CONV_MODE, enabled).apply()
+    }
+    fun getLocalContextSize(): Int = prefs.getInt(KEY_LOCAL_CTX, CailinConstants.DEFAULT_LOCAL_CONTEXT_SIZE)
+    fun getLocalThreadCount(): Int = prefs.getInt(KEY_LOCAL_THREADS, CailinConstants.DEFAULT_LOCAL_THREADS)
+    fun getSttLanguage(): String = prefs.getString(KEY_STT_LANG, "auto") ?: "auto"
+    fun setSttLanguage(lang: String) {
+        prefs.edit().putString(KEY_STT_LANG, lang.trim().ifEmpty { "auto" }).apply()
+    }
+
     fun isDarkTheme(): Boolean = _darkTheme.value
     fun isWakeWordEnabled(): Boolean = _wakeWordEnabled.value
     fun getVoice(): String = _voice.value
@@ -98,5 +109,9 @@ class CailinPreferences(context: Context) {
         const val KEY_BATTERY_PROMPT = "battery_prompt_shown"
         const val KEY_USER_NAME = "user_name"
         const val KEY_LANGUAGE = "language"
+        const val KEY_VOICE_CONV_MODE = "voice_conv_mode"
+        const val KEY_LOCAL_CTX = "local_context_size"
+        const val KEY_LOCAL_THREADS = "local_thread_count"
+        const val KEY_STT_LANG = "stt_language"
     }
 }
