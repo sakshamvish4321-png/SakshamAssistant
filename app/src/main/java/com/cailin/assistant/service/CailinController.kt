@@ -8,7 +8,16 @@ import com.cailin.assistant.audio.VoicePreviewPlayer
 import com.cailin.assistant.data.ApiKeyStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
+import com.cailin.assistant.data.CommandActionType
+import com.cailin.assistant.data.CustomCommand
+import com.cailin.assistant.data.DataBackupManager
+import com.cailin.assistant.data.DeletionScope
+import com.cailin.assistant.data.EncryptedVault
+import com.cailin.assistant.data.MemoryStore
+import com.cailin.assistant.data.PersonalizationStore
+import com.cailin.assistant.data.SecurityStore
 import com.cailin.assistant.data.VoicePrintStore
+import com.google.gson.JsonObject
 import com.cailin.assistant.live.LiveVoiceSession
 import com.cailin.assistant.tools.DeviceUnlockHelper
 import com.cailin.assistant.tools.ToolDispatcher
@@ -39,7 +48,20 @@ class CailinController private constructor(context: Context) {
 
     val apiKeyStore = ApiKeyStore(appContext)
     val preferences = CailinPreferences(appContext)
+    val encryptedVault = EncryptedVault(appContext)
+    val securityStore = SecurityStore(encryptedVault)
+    val memoryStore = MemoryStore(encryptedVault)
+    val personalizationStore = PersonalizationStore(encryptedVault, preferences)
     val voicePrintStore = VoicePrintStore(appContext)
+    val dataBackupManager = DataBackupManager(
+        context = appContext,
+        preferences = preferences,
+        personalizationStore = personalizationStore,
+        memoryStore = memoryStore,
+        securityStore = securityStore,
+        voicePrintStore = voicePrintStore,
+        apiKeyStore = apiKeyStore
+    )
     val voiceMatcher = VoiceMatcher(voicePrintStore)
     val unlockHelper = DeviceUnlockHelper(appContext, voicePrintStore)
 
@@ -47,6 +69,9 @@ class CailinController private constructor(context: Context) {
     val toolDispatcher = ToolDispatcher(
         context = appContext,
         preferences = preferences,
+        securityStore = securityStore,
+        memoryStore = memoryStore,
+        personalizationStore = personalizationStore,
         unlockHelper = unlockHelper,
         recentPcmProvider = {
             if (::liveSession.isInitialized) liveSession.getRecentMicPcm() else ByteArray(0)
@@ -70,7 +95,10 @@ class CailinController private constructor(context: Context) {
     private var transientErrorActive = false
     private var liveSessionActive = false
 
-    private val wakeWordEngine = WakeWordEngine(appContext) { _, capturedPcm ->
+    private val wakeWordEngine = WakeWordEngine(
+        context = appContext,
+        wakePhrasesProvider = { personalizationStore.getEffectiveWakePhrases() }
+    ) { _, capturedPcm ->
         scope.launch {
             handleWakeDetected(capturedPcm)
         }
@@ -81,6 +109,9 @@ class CailinController private constructor(context: Context) {
             context = appContext,
             scope = scope,
             preferences = preferences,
+            personalizationStore = personalizationStore,
+            memoryStore = memoryStore,
+            securityStore = securityStore,
             toolDispatcher = toolDispatcher,
             onState = { state ->
                 _orbState.value = state
@@ -167,7 +198,7 @@ class CailinController private constructor(context: Context) {
         voicePrintStore.clearEmbedding()
     }
 
-    fun startLiveSession() {
+    fun startLiveSession(initialPrompt: String? = null) {
         if (!hasMicPermission()) {
             showTransientError("allow microphone permission")
             return
@@ -186,7 +217,51 @@ class CailinController private constructor(context: Context) {
             wakeWordEngine.stop()
             liveSessionActive = true
         }
-        liveSession.start(key)
+        liveSession.start(key, initialPrompt)
+    }
+
+    fun executeCustomCommand(cmd: CustomCommand) {
+        if (!cmd.enabled) return
+        if (cmd.actionType == CommandActionType.PROMPT) {
+            startLiveSession(initialPrompt = cmd.payload)
+            return
+        }
+        scope.launch {
+            val result = toolDispatcher.dispatch(
+                name = "run_custom_command",
+                args = JsonObject().apply { addProperty("trigger", cmd.trigger) },
+                onVoiceSwitchRequested = {}
+            )
+            val ok = result.get("ok")?.asBoolean == true
+            val msg = if (ok) {
+                result.get("message")?.asString ?: "done: ${cmd.trigger}"
+            } else {
+                result.get("hint")?.asString ?: "command failed"
+            }
+            showTransientError(msg)
+        }
+    }
+
+    fun restartWakeWordEngine() {
+        scope.launch {
+            synchronized(micTransitionLock) {
+                wakeWordEngine.stop()
+                if (!liveSessionActive && preferences.isWakeWordEnabled() && hasMicPermission()) {
+                    wakeWordEngine.start()
+                }
+            }
+        }
+    }
+
+    fun deleteLocalData(scopeToDelete: DeletionScope) {
+        if (scopeToDelete == DeletionScope.ALL) {
+            stopActiveSessionAndTasks()
+        }
+        dataBackupManager.deleteData(scopeToDelete)
+        if (scopeToDelete == DeletionScope.PERSONALIZATION || scopeToDelete == DeletionScope.ALL) {
+            restartWakeWordEngine()
+        }
+        refreshStatusText()
     }
 
     fun stopActiveSessionAndTasks() {

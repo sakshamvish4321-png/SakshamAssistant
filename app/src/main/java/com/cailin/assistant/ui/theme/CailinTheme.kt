@@ -11,12 +11,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.cailin.assistant.data.PersonalizationStore
+import com.cailin.assistant.data.ThemePreset
 
 data class CailinPalette(
     val background: Color,
     val foreground: Color,
     val secondary: Color,
     val divider: Color,
+    val accent: Color,
     val isDark: Boolean
 )
 
@@ -25,6 +28,7 @@ val DarkCailinPalette = CailinPalette(
     foreground = Color(0xFFFFFFFF),
     secondary = Color(0xFF808080),
     divider = Color(0xFF262626),
+    accent = Color(0xFFFFFFFF),
     isDark = true
 )
 
@@ -33,6 +37,7 @@ val LightCailinPalette = CailinPalette(
     foreground = Color(0xFF000000),
     secondary = Color(0xFF808080),
     divider = Color(0xFFD9D9D9),
+    accent = Color(0xFF000000),
     isDark = false
 )
 
@@ -69,16 +74,46 @@ object CailinTextStyles {
     )
 }
 
+fun resolveCailinPalette(
+    darkTheme: Boolean,
+    preset: ThemePreset = if (darkTheme) ThemePreset.OBSIDIAN else ThemePreset.PAPER,
+    customAccentHex: String = "#38BDF8"
+): CailinPalette {
+    return when (preset) {
+        ThemePreset.OBSIDIAN -> DarkCailinPalette
+        ThemePreset.PAPER -> LightCailinPalette
+        ThemePreset.CUSTOM -> {
+            val accentColor = Color(PersonalizationStore.parseColorLong(customAccentHex))
+            if (darkTheme) {
+                DarkCailinPalette.copy(accent = accentColor)
+            } else {
+                LightCailinPalette.copy(accent = accentColor)
+            }
+        }
+        else -> CailinPalette(
+            background = Color(preset.bgHex),
+            foreground = Color(preset.fgHex),
+            secondary = Color(preset.secondaryHex),
+            divider = Color(preset.dividerHex),
+            accent = Color(preset.accentHex),
+            isDark = preset.isDark
+        )
+    }
+}
+
 @Composable
 fun CailinTheme(
     darkTheme: Boolean,
+    themePreset: ThemePreset = if (darkTheme) ThemePreset.OBSIDIAN else ThemePreset.PAPER,
+    customAccentHex: String = "#38BDF8",
     content: @Composable () -> Unit
 ) {
-    val palette = if (darkTheme) DarkCailinPalette else LightCailinPalette
-    val colorScheme = if (darkTheme) {
+    val palette = resolveCailinPalette(darkTheme, themePreset, customAccentHex)
+    val colorScheme = if (palette.isDark) {
         darkColorScheme(
             background = palette.background,
             surface = palette.background,
+            primary = palette.accent,
             onBackground = palette.foreground,
             onSurface = palette.foreground,
             outline = palette.divider
@@ -87,6 +122,7 @@ fun CailinTheme(
         lightColorScheme(
             background = palette.background,
             surface = palette.background,
+            primary = palette.accent,
             onBackground = palette.foreground,
             onSurface = palette.foreground,
             outline = palette.divider

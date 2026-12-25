@@ -1,13 +1,12 @@
-# Cailin Voice Assistant (Android)
+# Cailin Voice Assistant (Android v2.0.0)
 
-Native Kotlin + Jetpack Compose Android voice assistant (`com.cailin.assistant`) built from the complete 6-phase specification:
+Native Kotlin + Jetpack Compose Android voice assistant (`com.cailin.assistant`) with Advanced Personalization and Security & Privacy:
 
-- **Strict Monochrome UI:** Pure `#000000` / `#FFFFFF` / `#808080` with `1 px` hairline dividers, dark/light inverse toggle, and a 700-dot 3D Fibonacci sphere orb.
-- **Bring-Your-Own Gemini Key:** Stored strictly inside `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`). Never logged or hardcoded.
-- **Gemini Live Conversation:** Low-latency WebSocket (`models/gemini-3.1-flash-live-preview`), 16 kHz mic PCM with AEC/NS, 24 kHz low-latency playback, instant barge-in interruption, two-tone chime, 10s silence timeout, and quiet reconnects.
-- **8 Voices + Live Switching:** `Aoede`, `Charon`, `Kore` (default), `Fenrir`, `Puck`, `Leda`, `Orus`, `Zephyr` with live preview and mid-conversation `set_voice`.
-- **Offline Vosk Wake Word & Voice Match Unlock:** Bundled `vosk-model-small-en-us-0.15` (`app/src/main/assets/model-en-us/`) for `"hey cailin"`, `"ok cailin"`, `"cailin"` with strict single-mic-owner handoff, `PARTIAL_WAKE_LOCK`, and on-device MFCC voiceprint enrollment/verification (`EncryptedSharedPreferences`) for voice-matched unlocking.
-- **Full Device Control & Safety:** Resilient `CailinAccessibilityService` + full device control tools (`get_device_status`, `open_settings`, `set_ringer_mode`, `set_brightness`, `unlock_device`, `list_apps`, `search_web`, `send_sms`, `swipe`, extended `press_key` system actions like `quick_settings`, `lock_screen`, `screenshot`, `power_dialog`, `split_screen`) alongside all core screen & direct tools, SHA-256 screen signature stale checks, post-action settling, `BlockedApps.kt`, Luhn card block, confirmation gates, 25-step limit, 3-repeat stuck detector, 5s timeout, and in-memory 50-entry audit ring.
+- **Strict Minimal Design + Custom Themes:** Default pure `#000000` / `#FFFFFF` / `#808080` with `1 px` hairline dividers, plus optional `Midnight`, `Emerald`, `Amber Noir`, `Crimson`, and `Custom Accent` themes.
+- **Dynamic 3D AI Orb:** 700-dot Fibonacci sphere supporting `Classic`, `Pulse`, `Vortex`, and `Minimal` styles with `Monochrome`, `Accent`, or `Reactive` coloring and adjustable motion speed.
+- **Advanced Personalization:** Custom AI Personality presets + custom prompt, 8 Gemini voices + live preview, Custom Wake Words alongside `"hey cailin"`, Personalized Greetings, Language Preferences, Custom Commands, and toggleable Home Personalized Dashboard.
+- **Security & Privacy:** AES-256-GCM `EncryptedVault` + `EncryptedSharedPreferences`, Biometric App Lock (Fingerprint/Face/Device PIN + configurable timeout), Secure API Key Storage (with optional biometric gate), Permission Management, Private Conversation Mode, Encrypted Memory Management, Data Export (JSON or passphrase-encrypted `.cailin`), Granular/Full Data Deletion, and Sensitive Action Confirmation gates.
+- **Gemini Live & Voice Match:** Low-latency WebSocket (`models/gemini-3.1-flash-live-preview`), 16 kHz mic PCM with AEC/NS, 24 kHz low-latency playback, offline Vosk wake word (`vosk-model-small-en-us-0.15`), MFCC voice-match unlock, and full `CailinAccessibilityService` device control.
 
 ## How to Build the APK
 

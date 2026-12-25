@@ -4,6 +4,9 @@ import android.content.Context
 import com.google.gson.JsonObject
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
+import com.cailin.assistant.data.MemoryStore
+import com.cailin.assistant.data.PersonalizationStore
+import com.cailin.assistant.data.SecurityStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,14 +29,20 @@ data class ToolAuditEntry(
 class ToolDispatcher(
     context: Context,
     preferences: CailinPreferences,
+    private val securityStore: SecurityStore,
+    memoryStore: MemoryStore,
+    personalizationStore: PersonalizationStore,
     unlockHelper: DeviceUnlockHelper,
     recentPcmProvider: () -> ByteArray
 ) {
     private val inspector = ScreenInspector(context.applicationContext)
-    private val screenActions = ScreenActions(context.applicationContext, inspector)
+    private val screenActions = ScreenActions(context.applicationContext, inspector, securityStore)
     private val directTools = DirectTools(
         context = context.applicationContext,
         preferences = preferences,
+        securityStore = securityStore,
+        memoryStore = memoryStore,
+        personalizationStore = personalizationStore,
         unlockHelper = unlockHelper,
         recentPcmProvider = recentPcmProvider
     )
@@ -136,7 +145,10 @@ class ToolDispatcher(
             endYPct = args.double("end_y", 25.0),
             durationMs = args.int("duration_ms", 260)
         )
-        "press_key" -> screenActions.pressKey(args.str("key"))
+        "press_key" -> screenActions.pressKey(
+            key = args.str("key"),
+            userConfirmed = args.bool("user_confirmed", false)
+        )
         "wait" -> screenActions.waitMs(args.int("ms", 500).toLong())
         "open_app" -> directTools.openApp(args.str("app_name"))
         "list_apps" -> directTools.listApps(args.str("query"))
@@ -144,10 +156,14 @@ class ToolDispatcher(
         "search_web" -> directTools.searchWeb(args.str("query"))
         "open_settings" -> directTools.openSettings(args.str("section"))
         "get_device_status" -> directTools.getDeviceStatus()
-        "set_ringer_mode" -> directTools.setRingerMode(args.str("mode"))
+        "set_ringer_mode" -> directTools.setRingerMode(
+            mode = args.str("mode"),
+            userConfirmed = args.bool("user_confirmed", false)
+        )
         "set_brightness" -> directTools.setBrightness(
             percent = if (args.has("percent") && !args.get("percent").isJsonNull) args.int("percent", 50) else null,
-            auto = if (args.has("auto") && !args.get("auto").isJsonNull) args.bool("auto", false) else null
+            auto = if (args.has("auto") && !args.get("auto").isJsonNull) args.bool("auto", false) else null,
+            userConfirmed = args.bool("user_confirmed", false)
         )
         "unlock_device" -> directTools.unlockDevice()
         "media_control" -> directTools.mediaControl(args.str("action"))
@@ -175,6 +191,10 @@ class ToolDispatcher(
             userConfirmed = args.bool("user_confirmed", false)
         )
         "set_voice" -> directTools.setVoice(args.str("name"), onVoiceSwitchRequested)
+        "save_memory" -> directTools.saveMemory(args.str("fact"), args.str("category", "general"))
+        "forget_memory" -> directTools.forgetMemory(args.str("query"))
+        "set_private_mode" -> directTools.setPrivateMode(args.bool("enabled", true))
+        "run_custom_command" -> directTools.runCustomCommand(args.str("trigger"))
         "task_done" -> {
             stepCount.set(0)
             JsonObject().apply {
@@ -198,11 +218,18 @@ class ToolDispatcher(
     }
 
     private fun record(tool: String, ok: Boolean) {
+        if (securityStore.current().privateMode) return
         synchronized(historyLock) {
             if (history.size >= CailinConstants.MAX_TOOL_HISTORY) {
                 history.removeFirst()
             }
             history.addLast(ToolAuditEntry(System.currentTimeMillis(), tool, ok))
+        }
+    }
+
+    fun clearHistory() {
+        synchronized(historyLock) {
+            history.clear()
         }
     }
 

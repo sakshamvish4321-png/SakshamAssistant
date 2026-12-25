@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -31,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.cailin.assistant.data.CustomCommand
+import com.cailin.assistant.data.OrbColorMode
+import com.cailin.assistant.data.OrbStyle
 import com.cailin.assistant.ui.orb.CailinOrb
 import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.ui.theme.CailinTextStyles
@@ -48,6 +53,18 @@ fun HomeScreen(
     audioLevel: Float,
     statusText: String,
     showBatteryPrompt: Boolean,
+    orbStyle: OrbStyle = OrbStyle.CLASSIC,
+    orbColorMode: OrbColorMode = OrbColorMode.MONOCHROME,
+    orbSpeedScale: Float = 1.0f,
+    privateMode: Boolean = false,
+    dashboardEnabled: Boolean = false,
+    greetingText: String = "",
+    personalityLabel: String = "",
+    sessionsToday: Int = 0,
+    memoryCount: Int = 0,
+    customCommands: List<CustomCommand> = emptyList(),
+    onRunCommand: (CustomCommand) -> Unit = {},
+    onTogglePrivateMode: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOrbTap: () -> Unit,
     onAcceptBatteryPrompt: () -> Unit,
@@ -70,6 +87,35 @@ fun HomeScreen(
             .background(palette.background)
             .systemBarsPadding()
     ) {
+        if (privateMode || (dashboardEnabled && greetingText.isNotBlank())) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (dashboardEnabled && greetingText.isNotBlank()) {
+                    Text(
+                        text = greetingText.lowercase(),
+                        style = CailinTextStyles.statusMono,
+                        color = palette.foreground
+                    )
+                }
+                if (privateMode) {
+                    Text(
+                        text = "private mode",
+                        style = CailinTextStyles.statusMono,
+                        color = palette.accent,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onTogglePrivateMode
+                        )
+                    )
+                }
+            }
+        }
+
         Text(
             text = "settings",
             style = CailinTextStyles.actionMono,
@@ -95,6 +141,9 @@ fun HomeScreen(
                 state = effectiveState,
                 audioLevel = effectiveAudio,
                 pulseEnabled = if (debugVisible) debugPulse else true,
+                orbStyle = orbStyle,
+                orbColorMode = orbColorMode,
+                speedScale = orbSpeedScale,
                 modifier = Modifier
                     .fillMaxWidth(0.78f)
                     .widthIn(max = 320.dp)
@@ -129,6 +178,66 @@ fun HomeScreen(
                     }
                 )
             )
+        }
+
+        if (dashboardEnabled && !debugVisible) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(palette.background)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(hairline)
+                        .background(palette.divider)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${personalityLabel.lowercase()} · $sessionsToday calls · $memoryCount mem",
+                            style = CailinTextStyles.statusMono,
+                            color = palette.secondary
+                        )
+                        Text(
+                            text = if (privateMode) "private:on" else "private:off",
+                            style = CailinTextStyles.statusMono,
+                            color = if (privateMode) palette.accent else palette.secondary,
+                            modifier = Modifier.clickable { onTogglePrivateMode() }
+                        )
+                    }
+                    val enabledCmds = customCommands.filter { it.enabled }
+                    if (enabledCmds.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            enabledCmds.forEach { cmd ->
+                                Text(
+                                    text = "> ${cmd.trigger.lowercase()}",
+                                    style = CailinTextStyles.actionMono,
+                                    color = palette.foreground,
+                                    modifier = Modifier
+                                        .clickable { onRunCommand(cmd) }
+                                        .padding(vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (debugVisible) {

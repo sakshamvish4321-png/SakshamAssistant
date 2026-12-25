@@ -1,5 +1,9 @@
 package com.cailin.assistant.tools
 
+import com.cailin.assistant.data.CustomCommand
+import com.cailin.assistant.data.MemoryEntry
+import com.cailin.assistant.data.PersonalityPreset
+import com.cailin.assistant.data.PersonalizationSettings
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -93,14 +97,53 @@ HONESTY ABOUT LIMITS
 
     private val dateFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH)
 
-    fun build(userName: String, language: String): String {
+    fun build(
+        userName: String,
+        language: String,
+        personalization: PersonalizationSettings = PersonalizationSettings(),
+        memories: List<MemoryEntry> = emptyList(),
+        customCommands: List<CustomCommand> = emptyList(),
+        privateMode: Boolean = false
+    ): String {
         val nowText = LocalDateTime.now().format(dateFormatter)
         val cleanName = userName.trim().ifEmpty { "(not set)" }
         val cleanLang = language.trim().ifEmpty { "auto" }
 
-        return RAW_PROMPT
+        val base = RAW_PROMPT
             .replace("{{DATE_TIME}}", nowText)
             .replace("{{USER_NAME}}", cleanName)
             .replace("{{LANGUAGE}}", cleanLang)
+
+        val extra = buildString {
+            val styleGuidance = when (personalization.personalityPreset) {
+                PersonalityPreset.CUSTOM -> personalization.customPersonalityPrompt.trim()
+                else -> personalization.personalityPreset.guidance
+            }
+            if (styleGuidance.isNotEmpty()) {
+                append("\n\nPERSONALITY STYLE\n- ").append(styleGuidance)
+            }
+            if (personalization.greetingsEnabled && personalization.speakGreetingOnStart) {
+                append("\n\nSESSION GREETING\n- If the user just opened the call with a wake phrase or hello, greet them warmly in one short clause.")
+            }
+            if (privateMode) {
+                append("\n\nPRIVATE CONVERSATION MODE (ACTIVE)\n- This is an ephemeral private session. Do not store new memories or assume prior personal memories.")
+            } else if (memories.isNotEmpty()) {
+                append("\n\nUSER MEMORIES (encrypted local facts)")
+                memories.take(15).forEach { m ->
+                    append("\n- [").append(m.category).append("] ").append(m.fact)
+                }
+                append("\n- Use save_memory / forget_memory only when the user asks you to remember or forget something.")
+            }
+            val activeCommands = customCommands.filter { it.enabled }
+            if (activeCommands.isNotEmpty()) {
+                append("\n\nUSER CUSTOM COMMANDS")
+                activeCommands.take(15).forEach { cmd ->
+                    append("\n- Trigger \"").append(cmd.trigger).append("\" -> ")
+                        .append(cmd.actionType.label).append(": ").append(cmd.payload)
+                }
+                append("\n- When the user says one of these triggers, call run_custom_command(trigger) or perform it directly.")
+            }
+        }
+        return base + extra
     }
 }

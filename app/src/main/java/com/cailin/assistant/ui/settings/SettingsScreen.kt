@@ -34,6 +34,16 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.cailin.assistant.data.CommandActionType
+import com.cailin.assistant.data.CustomCommand
+import com.cailin.assistant.data.DeletionScope
+import com.cailin.assistant.data.MemoryEntry
+import com.cailin.assistant.data.OrbColorMode
+import com.cailin.assistant.data.OrbStyle
+import com.cailin.assistant.data.PersonalizationSettings
+import com.cailin.assistant.data.PersonalityPreset
+import com.cailin.assistant.data.SecuritySettings
+import com.cailin.assistant.data.ThemePreset
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
 import com.cailin.assistant.wake.VoiceMatchResult
@@ -43,7 +53,11 @@ private enum class SettingsPage {
     API_KEY,
     VOICE,
     VOICE_MATCH,
-    ACCESSIBILITY
+    ACCESSIBILITY,
+    PERSONALIZATION,
+    SECURITY,
+    PERMISSIONS,
+    MEMORIES
 }
 
 /**
@@ -78,7 +92,45 @@ fun SettingsScreen(
     onToggleVoiceMatch: (Boolean) -> Unit,
     onClearVoicePrint: () -> Unit,
     onOpenAppInfo: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit
+    onOpenAccessibilitySettings: () -> Unit,
+    userName: String = "",
+    language: String = "auto",
+    personalization: PersonalizationSettings = PersonalizationSettings(),
+    customCommands: List<CustomCommand> = emptyList(),
+    security: SecuritySettings = SecuritySettings(),
+    memories: List<MemoryEntry> = emptyList(),
+    encryptionReady: Boolean = true,
+    biometricAvailable: Boolean = false,
+    permissionItems: List<PermissionStatusItem> = emptyList(),
+    exportStatus: String = "",
+    onRequestApiKeyAccess: (() -> Unit) -> Unit = { it() },
+    onUpdateUserName: (String) -> Unit = {},
+    onUpdateLanguage: (String) -> Unit = {},
+    onUpdatePersonality: (PersonalityPreset, String?) -> Unit = { _, _ -> },
+    onSelectTheme: (ThemePreset) -> Unit = {},
+    onSetCustomAccent: (String) -> Unit = {},
+    onUpdateOrb: (OrbStyle?, OrbColorMode?, Float?) -> Unit = { _, _, _ -> },
+    onUpdateWakePhrases: (List<String>, Boolean) -> Unit = { _, _ -> },
+    onUpdateGreetings: (Boolean?, Boolean?, String?) -> Unit = { _, _, _ -> },
+    onToggleDashboard: (Boolean) -> Unit = {},
+    onAddCommand: (String, CommandActionType, String) -> Unit = { _, _, _ -> },
+    onToggleCommand: (String) -> Unit = {},
+    onRemoveCommand: (String) -> Unit = {},
+    onToggleBiometricLock: (Boolean) -> Unit = {},
+    onSelectLockTimeout: (Int) -> Unit = {},
+    onToggleApiKeyBiometric: (Boolean) -> Unit = {},
+    onTogglePrivateMode: (Boolean) -> Unit = {},
+    onToggleConfirmCalls: (Boolean) -> Unit = {},
+    onToggleConfirmMessages: (Boolean) -> Unit = {},
+    onToggleConfirmRiskyTaps: (Boolean) -> Unit = {},
+    onToggleConfirmSystem: (Boolean) -> Unit = {},
+    onToggleAutoMemory: (Boolean) -> Unit = {},
+    onAddMemory: (String, String) -> Unit = { _, _ -> },
+    onRemoveMemory: (String) -> Unit = {},
+    onClearAllMemories: () -> Unit = {},
+    onExportPlainJson: () -> Unit = {},
+    onExportEncrypted: (String) -> Unit = {},
+    onDeleteData: (DeletionScope) -> Unit = {}
 ) {
     val palette = LocalCailinPalette.current
     val hairline = with(LocalDensity.current) { 1.toDp() }
@@ -152,7 +204,7 @@ fun SettingsScreen(
                             label = "api key",
                             value = maskedApiKey,
                             hairline = hairline,
-                            onClick = { page = SettingsPage.API_KEY }
+                            onClick = { onRequestApiKeyAccess { page = SettingsPage.API_KEY } }
                         )
                         // Row 2 - voice
                         SettingsRow(
@@ -202,6 +254,20 @@ fun SettingsScreen(
                                     page = SettingsPage.ACCESSIBILITY
                                 }
                             }
+                        )
+                        // Row 7 - advanced personalization
+                        SettingsRow(
+                            label = "personalization",
+                            value = personalization.personalityPreset.label,
+                            hairline = hairline,
+                            onClick = { page = SettingsPage.PERSONALIZATION }
+                        )
+                        // Row 8 - security & privacy
+                        SettingsRow(
+                            label = "security & privacy",
+                            value = if (security.privateMode) "private" else if (security.biometricLockEnabled) "locked" else "aes-256",
+                            hairline = hairline,
+                            onClick = { page = SettingsPage.SECURITY }
                         )
                         Spacer(modifier = Modifier.height(24.dp))
                     }
@@ -253,6 +319,76 @@ fun SettingsScreen(
                         onOpenAppInfo = onOpenAppInfo,
                         onOpenAccessibility = onOpenAccessibilitySettings,
                         onBack = { page = SettingsPage.MAIN }
+                    )
+                }
+
+                SettingsPage.PERSONALIZATION -> {
+                    PersonalizationScreen(
+                        userName = userName,
+                        language = language,
+                        selectedVoice = selectedVoice,
+                        settings = personalization,
+                        commands = customCommands,
+                        onUpdateUserName = onUpdateUserName,
+                        onUpdateLanguage = onUpdateLanguage,
+                        onOpenVoicePicker = { page = SettingsPage.VOICE },
+                        onUpdatePersonality = onUpdatePersonality,
+                        onSelectTheme = onSelectTheme,
+                        onSetCustomAccent = onSetCustomAccent,
+                        onUpdateOrb = onUpdateOrb,
+                        onUpdateWakePhrases = onUpdateWakePhrases,
+                        onUpdateGreetings = onUpdateGreetings,
+                        onToggleDashboard = onToggleDashboard,
+                        onAddCommand = onAddCommand,
+                        onToggleCommand = onToggleCommand,
+                        onRemoveCommand = onRemoveCommand,
+                        onBack = { page = SettingsPage.MAIN }
+                    )
+                }
+
+                SettingsPage.SECURITY -> {
+                    SecurityPrivacyScreen(
+                        encryptionReady = encryptionReady,
+                        biometricAvailable = biometricAvailable,
+                        security = security,
+                        memoryCount = memories.size,
+                        maskedApiKey = maskedApiKey,
+                        exportStatus = exportStatus,
+                        onToggleBiometricLock = onToggleBiometricLock,
+                        onSelectLockTimeout = onSelectLockTimeout,
+                        onToggleApiKeyBiometric = onToggleApiKeyBiometric,
+                        onOpenApiKey = { onRequestApiKeyAccess { page = SettingsPage.API_KEY } },
+                        onTogglePrivateMode = onTogglePrivateMode,
+                        onToggleConfirmCalls = onToggleConfirmCalls,
+                        onToggleConfirmMessages = onToggleConfirmMessages,
+                        onToggleConfirmRiskyTaps = onToggleConfirmRiskyTaps,
+                        onToggleConfirmSystem = onToggleConfirmSystem,
+                        onOpenPermissions = { page = SettingsPage.PERMISSIONS },
+                        onOpenMemories = { page = SettingsPage.MEMORIES },
+                        onExportPlainJson = onExportPlainJson,
+                        onExportEncrypted = onExportEncrypted,
+                        onDeleteData = onDeleteData,
+                        onBack = { page = SettingsPage.MAIN }
+                    )
+                }
+
+                SettingsPage.PERMISSIONS -> {
+                    PermissionManagerView(
+                        items = permissionItems,
+                        onBack = { page = SettingsPage.SECURITY }
+                    )
+                }
+
+                SettingsPage.MEMORIES -> {
+                    MemoryManagerView(
+                        memories = memories,
+                        autoMemoryEnabled = security.autoMemoryEnabled,
+                        privateMode = security.privateMode,
+                        onToggleAutoMemory = { onToggleAutoMemory(!security.autoMemoryEnabled) },
+                        onAddMemory = onAddMemory,
+                        onRemoveMemory = onRemoveMemory,
+                        onClearAllMemories = onClearAllMemories,
+                        onBack = { page = SettingsPage.SECURITY }
                     )
                 }
             }

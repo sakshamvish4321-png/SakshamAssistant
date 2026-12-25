@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class WakeWordEngine(
     context: Context,
+    private val wakePhrasesProvider: () -> List<String> = { CailinConstants.WAKE_PHRASES },
     private val onWakeDetected: (phrase: String, capturedPcm: ByteArray) -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -52,19 +53,31 @@ class WakeWordEngine(
         "ok cay lin"
     )
 
-    private val grammarJson: String =
-        (CailinConstants.WAKE_PHRASES + phoneticWakeAliases + "[unk]")
+    private fun buildActivePhrases(): Pair<Set<String>, String> {
+        val configured = wakePhrasesProvider()
+            .map { it.trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .ifEmpty { CailinConstants.WAKE_PHRASES }
+        val hasDefaultCailin = configured.any { it.contains("cailin") }
+        val phrases = buildSet {
+            addAll(configured)
+            if (hasDefaultCailin) addAll(phoneticWakeAliases)
+        }
+        val grammar = (phrases + "[unk]")
             .distinct()
             .joinToString(prefix = "[", postfix = "]", separator = ",") { "\"$it\"" }
+        return phrases to grammar
+    }
 
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
         synchronized(stateLock) {
             if (running.get()) return true
 
+            val (activePhrases, activeGrammar) = buildActivePhrases()
             val model = VoskModelLoader.load(appContext) ?: return false
             val rec = runCatching {
-                Recognizer(model, CailinConstants.MIC_SAMPLE_RATE.toFloat(), grammarJson)
+                Recognizer(model, CailinConstants.MIC_SAMPLE_RATE.toFloat(), activeGrammar)
             }.getOrNull() ?: return false
 
             val minBuf = AudioRecord.getMinBufferSize(
@@ -98,9 +111,10 @@ class WakeWordEngine(
                     val isFinal = runCatching { rec.acceptWaveForm(buffer, read) }.getOrDefault(false)
                     if (isFinal) {
                         val text = extractFinalText(runCatching { rec.result }.getOrDefault(""))
-                        if (text in CailinConstants.WAKE_PHRASES || text in phoneticWakeAliases) {
+                        if (text in activePhrases) {
+                            val matchedPhrase = if (text in phoneticWakeAliases) "hey cailin" else text
                             val snapshot = snapshotRing()
-                            onWakeDetected("hey cailin", snapshot)
+                            onWakeDetected(matchedPhrase, snapshot)
                             break
                         }
                     }

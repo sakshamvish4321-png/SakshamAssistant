@@ -72,7 +72,8 @@ object ToolSchemas {
                         "key" to prop(
                             "string",
                             "back, home, recents, notifications, quick_settings, clear_notifications, power_dialog, lock_screen, screenshot, split_screen, all_apps, enter, or delete"
-                        )
+                        ),
+                        "user_confirmed" to prop("boolean", "True if user confirmed sensitive system action")
                     ),
                     required = listOf("key")
                 )
@@ -143,7 +144,10 @@ object ToolSchemas {
                 fn(
                     "set_ringer_mode",
                     "Change device ringer mode.",
-                    mapOf("mode" to prop("string", "normal, vibrate, or silent")),
+                    mapOf(
+                        "mode" to prop("string", "normal, vibrate, or silent"),
+                        "user_confirmed" to prop("boolean", "True if user confirmed system change")
+                    ),
                     required = listOf("mode")
                 )
             )
@@ -153,7 +157,8 @@ object ToolSchemas {
                     "Set screen brightness percentage or toggle auto brightness.",
                     mapOf(
                         "percent" to prop("integer", "Brightness 5 to 100"),
-                        "auto" to prop("boolean", "True to enable adaptive/auto brightness")
+                        "auto" to prop("boolean", "True to enable adaptive/auto brightness"),
+                        "user_confirmed" to prop("boolean", "True if user confirmed system change")
                     )
                 )
             )
@@ -242,6 +247,41 @@ object ToolSchemas {
                     "Switch Cailin voice mid-conversation.",
                     mapOf("name" to prop("string", "One of: Aoede, Charon, Kore, Fenrir, Puck, Leda, Orus, Zephyr")),
                     required = listOf("name")
+                )
+            )
+            add(
+                fn(
+                    "save_memory",
+                    "Save a persistent personal fact or preference locally (only when Private Mode is off).",
+                    mapOf(
+                        "fact" to prop("string", "Short clear fact to remember"),
+                        "category" to prop("string", "preference, personal, routine, or general")
+                    ),
+                    required = listOf("fact")
+                )
+            )
+            add(
+                fn(
+                    "forget_memory",
+                    "Delete saved memories matching a topic or query.",
+                    mapOf("query" to prop("string", "Topic or text to forget")),
+                    required = listOf("query")
+                )
+            )
+            add(
+                fn(
+                    "set_private_mode",
+                    "Turn Private Conversation Mode on or off.",
+                    mapOf("enabled" to prop("boolean", "True to enable private mode, false to disable")),
+                    required = listOf("enabled")
+                )
+            )
+            add(
+                fn(
+                    "run_custom_command",
+                    "Execute a user-defined custom command by its trigger phrase.",
+                    mapOf("trigger" to prop("string", "Trigger phrase of the custom command")),
+                    required = listOf("trigger")
                 )
             )
             add(

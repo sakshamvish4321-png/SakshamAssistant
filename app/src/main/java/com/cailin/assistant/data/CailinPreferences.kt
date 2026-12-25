@@ -57,6 +57,28 @@ class CailinPreferences(context: Context) {
         _darkTheme.value = isDark
     }
 
+    fun setUserName(name: String) {
+        val clean = name.trim().take(48)
+        prefs.edit().putString(KEY_USER_NAME, clean).apply()
+        _userName.value = clean
+    }
+
+    fun setLanguage(language: String) {
+        val clean = language.trim().ifEmpty { "auto" }.take(32)
+        prefs.edit().putString(KEY_LANGUAGE, clean).apply()
+        _language.value = clean
+    }
+
+    fun resetAll() {
+        prefs.edit().clear().apply()
+        _voice.value = CailinConstants.DEFAULT_VOICE
+        _wakeWordEnabled.value = true
+        _darkTheme.value = true
+        _batteryPromptShown.value = false
+        _userName.value = ""
+        _language.value = "auto"
+    }
+
     fun markBatteryPromptShown() {
         prefs.edit().putBoolean(KEY_BATTERY_PROMPT, true).apply()
         _batteryPromptShown.value = true

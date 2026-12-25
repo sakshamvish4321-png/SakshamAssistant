@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import com.google.gson.JsonObject
+import com.cailin.assistant.data.SecurityStore
 import com.cailin.assistant.service.CailinAccessibilityService
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -22,7 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class ScreenActions(
     private val context: Context,
-    private val inspector: ScreenInspector
+    private val inspector: ScreenInspector,
+    private val securityStore: SecurityStore
 ) {
 
     private fun requireConnectedService(): Pair<CailinAccessibilityService?, JsonObject?> {
@@ -72,7 +74,10 @@ class ScreenActions(
             return errorResult(err ?: "stale_screen", "Call inspect_screen and try again.")
         }
 
-        if (BlockedApps.isRiskyTapLabel(element.label) && !userConfirmed) {
+        if (securityStore.current().confirmRiskyTaps &&
+            BlockedApps.isRiskyTapLabel(element.label) &&
+            !userConfirmed
+        ) {
             return errorResult(
                 "needs_confirmation",
                 "Ask the user to confirm '${element.label}' before passing user_confirmed=true."
@@ -238,12 +243,23 @@ class ScreenActions(
         return after?.toJson(changed) ?: errorResult("inspect_failed", "Could not read updated screen.")
     }
 
-    fun pressKey(key: String): JsonObject {
+    fun pressKey(key: String, userConfirmed: Boolean = false): JsonObject {
         val (service, connErr) = requireConnectedService()
         if (service == null) return connErr!!
 
+        val lowerKey = key.lowercase()
+        if (securityStore.current().confirmSystemActions &&
+            (lowerKey == "lock_screen" || lowerKey == "power_dialog") &&
+            !userConfirmed
+        ) {
+            return errorResult(
+                "needs_confirmation",
+                "Ask the user to confirm '$lowerKey' before passing user_confirmed=true."
+            )
+        }
+
         val pre = inspector.inspectNow()
-        val ok = when (key.lowercase()) {
+        val ok = when (lowerKey) {
             "back" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             "home" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
             "recents" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)

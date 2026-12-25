@@ -7,6 +7,9 @@ import com.cailin.assistant.audio.MicRecorder
 import com.cailin.assistant.audio.PcmPlayer
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
+import com.cailin.assistant.data.MemoryStore
+import com.cailin.assistant.data.PersonalizationStore
+import com.cailin.assistant.data.SecurityStore
 import com.cailin.assistant.tools.PromptBuilder
 import com.cailin.assistant.tools.ToolDispatcher
 import com.cailin.assistant.ui.orb.OrbState
@@ -29,6 +32,9 @@ class LiveVoiceSession(
     context: Context,
     private val scope: CoroutineScope,
     private val preferences: CailinPreferences,
+    private val personalizationStore: PersonalizationStore,
+    private val memoryStore: MemoryStore,
+    private val securityStore: SecurityStore,
     private val toolDispatcher: ToolDispatcher,
     private val onState: (OrbState) -> Unit,
     private val onAudioLevel: (Float) -> Unit,
@@ -44,6 +50,7 @@ class LiveVoiceSession(
     private val reconnectAttempts = AtomicInteger(0)
     private val lastActivityMs = AtomicLong(0L)
     private val pendingVoiceSwitch = AtomicReference<String?>(null)
+    private val pendingInitialPrompt = AtomicReference<String?>(null)
 
     private val micRingLock = Any()
     private val micRing = ByteArray(LIVE_RING_BYTES)
@@ -57,7 +64,7 @@ class LiveVoiceSession(
     private var watchdogJob: Job? = null
     private var toolJob: Job? = null
 
-    fun start(key: String) {
+    fun start(key: String, initialPrompt: String? = null) {
         if (active.getAndSet(true)) return
         apiKey = key.trim()
         if (apiKey.isEmpty()) {
@@ -69,8 +76,10 @@ class LiveVoiceSession(
 
         reconnectAttempts.set(0)
         pendingVoiceSwitch.set(null)
+        pendingInitialPrompt.set(initialPrompt?.trim()?.takeIf { it.isNotEmpty() })
         resetMicRing()
         toolDispatcher.resetSession()
+        securityStore.recordSessionStart()
         lastActivityMs.set(System.currentTimeMillis())
 
         onState(OrbState.THINKING)
@@ -158,9 +167,14 @@ class LiveVoiceSession(
     private fun openSocket(voiceName: String) {
         setupReady.set(false)
         closingForSwitch.set(false)
+        val isPrivate = securityStore.current().privateMode
         val systemInstruction = PromptBuilder.build(
             userName = preferences.getUserName(),
-            language = preferences.getLanguage()
+            language = preferences.getLanguage(),
+            personalization = personalizationStore.current(),
+            memories = if (isPrivate) emptyList() else memoryStore.getAll(),
+            customCommands = personalizationStore.commands.value,
+            privateMode = isPrivate
         )
         val setupPayload = LiveProtocol.buildSetupPayload(
             voiceName = voiceName,
@@ -182,6 +196,9 @@ class LiveVoiceSession(
                 reconnectAttempts.set(0)
                 lastActivityMs.set(System.currentTimeMillis())
                 onState(OrbState.LISTENING)
+                pendingInitialPrompt.getAndSet(null)?.let { promptText ->
+                    client?.sendJson(LiveProtocol.buildUserTextTurn(promptText))
+                }
             }
 
             is LiveEvent.AudioChunk -> {
@@ -343,6 +360,10 @@ class LiveVoiceSession(
         pcmPlayer?.stop()
         pcmPlayer = null
         router.release()
+        if (securityStore.current().privateMode) {
+            resetMicRing()
+            toolDispatcher.clearHistory()
+        }
         onAudioLevel(0f)
         onState(OrbState.STANDBY)
         if (notifyEnded) onEnded()

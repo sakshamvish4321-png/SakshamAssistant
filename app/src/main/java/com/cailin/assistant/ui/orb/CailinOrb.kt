@@ -12,6 +12,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
+import com.cailin.assistant.data.OrbColorMode
+import com.cailin.assistant.data.OrbStyle
 import com.cailin.assistant.ui.theme.LocalCailinPalette
 import kotlin.math.cos
 import kotlin.math.min
@@ -34,7 +37,10 @@ fun CailinOrb(
     state: OrbState,
     audioLevel: Float,
     modifier: Modifier = Modifier,
-    pulseEnabled: Boolean = true
+    pulseEnabled: Boolean = true,
+    orbStyle: OrbStyle = OrbStyle.CLASSIC,
+    orbColorMode: OrbColorMode = OrbColorMode.MONOCHROME,
+    speedScale: Float = 1.0f
 ) {
     val palette = LocalCailinPalette.current
     val basePoints = remember { FibonacciSphere.generate(700) }
@@ -52,6 +58,8 @@ fun CailinOrb(
     val currentState by rememberUpdatedState(state)
     val currentAudio by rememberUpdatedState(audioLevel)
     val currentPulse by rememberUpdatedState(pulseEnabled)
+    val currentStyle by rememberUpdatedState(orbStyle)
+    val currentSpeed by rememberUpdatedState(speedScale.coerceIn(0.5f, 1.5f))
 
     LaunchedEffect(Unit) {
         var lastNanos = 0L
@@ -60,18 +68,23 @@ fun CailinOrb(
                 if (lastNanos == 0L) lastNanos = nanos
                 val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = nanos
-                elapsedSec += dt
+                elapsedSec += dt * currentSpeed
 
                 val targetAudio = if (currentPulse) currentAudio.coerceIn(0f, 1f) else 0f
                 val damp = (dt * 12f).coerceIn(0f, 1f)
                 smoothAudio += (targetAudio - smoothAudio) * damp
 
+                val styleRotMul = when (currentStyle) {
+                    OrbStyle.VORTEX -> 1.45f
+                    OrbStyle.MINIMAL -> 0.65f
+                    else -> 1.0f
+                }
                 val rotSpeedY = when (currentState) {
                     OrbState.STANDBY -> 0.18f
                     OrbState.LISTENING -> 0.42f
                     OrbState.THINKING -> 1.65f
                     OrbState.SPEAKING -> 0.55f
-                }
+                } * styleRotMul * currentSpeed
                 val targetScale = when (currentState) {
                     OrbState.STANDBY -> 1f + sin(elapsedSec * 1.4f) * 0.025f
                     OrbState.LISTENING -> 1f + smoothAudio * 0.24f
@@ -116,16 +129,29 @@ fun CailinOrb(
 
         for (i in basePoints.indices) {
             val p = basePoints[i]
-            val spread = if (state == OrbState.LISTENING) {
-                val harmonic = sin(i * 1.7f + elapsedSec * 6f) * 0.5f + 0.5f
-                1f + smoothAudio * (0.14f + harmonic * 0.20f)
-            } else {
-                1f
+            val spread = when {
+                orbStyle == OrbStyle.PULSE -> {
+                    val wave = sin(p.y * 5f - elapsedSec * 4.5f) * 0.5f + 0.5f
+                    1f + (0.04f + smoothAudio * 0.28f) * wave
+                }
+                orbStyle == OrbStyle.VORTEX -> {
+                    val twist = sin(p.y * 3.5f + elapsedSec * 3.2f) * 0.08f
+                    1f + twist + smoothAudio * 0.16f
+                }
+                orbStyle == OrbStyle.MINIMAL -> {
+                    0.82f + smoothAudio * 0.14f
+                }
+                state == OrbState.LISTENING -> {
+                    val harmonic = sin(i * 1.7f + elapsedSec * 6f) * 0.5f + 0.5f
+                    1f + smoothAudio * (0.14f + harmonic * 0.20f)
+                }
+                else -> 1f
             }
 
-            val px = p.x * smoothScale * spread
+            val swirlAngle = if (orbStyle == OrbStyle.VORTEX) p.y * 0.55f else 0f
+            val px = (p.x * cos(swirlAngle) - p.z * sin(swirlAngle)) * smoothScale * spread
             val py = p.y * smoothScale * spread
-            val pz = p.z * smoothScale * spread
+            val pz = (p.x * sin(swirlAngle) + p.z * cos(swirlAngle)) * smoothScale * spread
 
             // Rotate around Y axis
             val x1 = px * cosY - pz * sinY
@@ -146,12 +172,22 @@ fun CailinOrb(
             dot.alpha = (0.14f + depth01 * 0.86f) * smoothAlpha
         }
 
-        val dotColor = palette.foreground
+        val dotColor = when (orbColorMode) {
+            OrbColorMode.MONOCHROME -> palette.foreground
+            OrbColorMode.ACCENT -> palette.accent
+            OrbColorMode.REACTIVE -> when (state) {
+                OrbState.STANDBY -> lerp(palette.secondary, palette.foreground, 0.35f)
+                OrbState.LISTENING -> palette.accent
+                OrbState.THINKING -> palette.foreground
+                OrbState.SPEAKING -> lerp(palette.accent, palette.foreground, 0.30f)
+            }
+        }
+        val minDotScale = if (orbStyle == OrbStyle.MINIMAL) 0.68f else 1f
         for (i in projected.indices) {
             val dot = projected[i]
             drawCircle(
                 color = dotColor.copy(alpha = dot.alpha.coerceIn(0f, 1f)),
-                radius = dot.radius.coerceAtLeast(0.75f),
+                radius = (dot.radius * minDotScale).coerceAtLeast(0.75f),
                 center = Offset(dot.x, dot.y)
             )
         }

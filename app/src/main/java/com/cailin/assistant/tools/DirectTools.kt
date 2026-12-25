@@ -25,6 +25,10 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
+import com.cailin.assistant.data.CommandActionType
+import com.cailin.assistant.data.MemoryStore
+import com.cailin.assistant.data.PersonalizationStore
+import com.cailin.assistant.data.SecurityStore
 import com.cailin.assistant.service.CailinAccessibilityService
 import java.util.concurrent.ConcurrentHashMap
 
@@ -35,6 +39,9 @@ import java.util.concurrent.ConcurrentHashMap
 class DirectTools(
     private val context: Context,
     private val preferences: CailinPreferences,
+    private val securityStore: SecurityStore,
+    private val memoryStore: MemoryStore,
+    private val personalizationStore: PersonalizationStore,
     private val unlockHelper: DeviceUnlockHelper,
     private val recentPcmProvider: () -> ByteArray
 ) {
@@ -231,7 +238,13 @@ class DirectTools(
         }
     }
 
-    fun setRingerMode(mode: String): JsonObject {
+    fun setRingerMode(mode: String, userConfirmed: Boolean = false): JsonObject {
+        if (securityStore.current().confirmSystemActions && !userConfirmed) {
+            return err(
+                "needs_confirmation",
+                "Ask the user to confirm changing ringer mode to '$mode' before passing user_confirmed=true."
+            )
+        }
         val target = when (mode.trim().lowercase()) {
             "normal", "ring", "sound" -> AudioManager.RINGER_MODE_NORMAL
             "vibrate" -> AudioManager.RINGER_MODE_VIBRATE
@@ -264,7 +277,13 @@ class DirectTools(
         }
     }
 
-    fun setBrightness(percent: Int?, auto: Boolean?): JsonObject {
+    fun setBrightness(percent: Int?, auto: Boolean?, userConfirmed: Boolean = false): JsonObject {
+        if (securityStore.current().confirmSystemActions && !userConfirmed) {
+            return err(
+                "needs_confirmation",
+                "Ask the user to confirm changing screen brightness before passing user_confirmed=true."
+            )
+        }
         if (!Settings.System.canWrite(context)) {
             runCatching {
                 val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
@@ -428,7 +447,7 @@ class DirectTools(
             ?: return err("contact_not_found", "Could not find a matching contact for '$target'.")
 
         val normalizedKey = resolved.second.filter { it.isDigit() }
-        if (!userConfirmed && normalizedKey !in confirmedNumbers) {
+        if (securityStore.current().confirmCalls && !userConfirmed && normalizedKey !in confirmedNumbers) {
             return err(
                 "needs_confirmation",
                 "Ask the user to confirm calling ${resolved.first} before passing user_confirmed=true."
@@ -463,7 +482,7 @@ class DirectTools(
             ?: return err("contact_not_found", "Could not find a matching contact for '$target'.")
 
         val normalizedKey = resolved.second.filter { it.isDigit() }
-        if (!userConfirmed && normalizedKey !in confirmedSmsTargets) {
+        if (securityStore.current().confirmMessages && !userConfirmed && normalizedKey !in confirmedSmsTargets) {
             return err(
                 "needs_confirmation",
                 "Ask the user to confirm texting ${resolved.first} before passing user_confirmed=true."
@@ -493,6 +512,62 @@ class DirectTools(
         return JsonObject().apply {
             addProperty("ok", true)
             addProperty("voice", canonical)
+        }
+    }
+
+    fun saveMemory(fact: String, category: String): JsonObject {
+        val sec = securityStore.current()
+        if (sec.privateMode) {
+            return err("private_mode", "Private Conversation Mode is active; nothing was saved.")
+        }
+        if (!sec.autoMemoryEnabled) {
+            return err("memory_disabled", "Memory saving is turned off in Security & Privacy settings.")
+        }
+        val entry = memoryStore.addMemory(fact, category)
+            ?: return err("invalid_memory", "Provide a non-empty fact to remember.")
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("id", entry.id)
+            addProperty("message", "saved memory")
+        }
+    }
+
+    fun forgetMemory(query: String): JsonObject {
+        val removed = memoryStore.forgetMatching(query)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("removed", removed)
+            addProperty("message", if (removed > 0) "forgot $removed item(s)" else "no matching memory found")
+        }
+    }
+
+    fun setPrivateMode(enabled: Boolean): JsonObject {
+        securityStore.setPrivateMode(enabled)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("private_mode", enabled)
+            addProperty("message", if (enabled) "private mode on" else "private mode off")
+        }
+    }
+
+    fun runCustomCommand(trigger: String): JsonObject {
+        val needle = trigger.trim().lowercase()
+        val cmd = personalizationStore.commands.value.firstOrNull {
+            it.enabled && (it.trigger.equals(needle, ignoreCase = true) || it.trigger.lowercase().contains(needle))
+        } ?: return err("command_not_found", "No enabled custom command matched '$trigger'.")
+
+        return when (cmd.actionType) {
+            CommandActionType.OPEN_APP -> openApp(cmd.payload)
+            CommandActionType.OPEN_URL -> openUrl(cmd.payload)
+            CommandActionType.RINGER_SILENT -> setRingerMode("silent", userConfirmed = true)
+            CommandActionType.RINGER_NORMAL -> setRingerMode("normal", userConfirmed = true)
+            CommandActionType.FLASHLIGHT_ON -> setFlashlight(true)
+            CommandActionType.FLASHLIGHT_OFF -> setFlashlight(false)
+            CommandActionType.PROMPT -> JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("instruction", cmd.payload)
+                addProperty("message", "Follow this custom command instruction: ${cmd.payload}")
+            }
         }
     }
 
