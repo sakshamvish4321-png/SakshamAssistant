@@ -77,7 +77,6 @@ fun ControlCenterScreen(
         LlmProviderType.OPENAI -> routerConfig.openaiModel
         LlmProviderType.ANTHROPIC -> routerConfig.anthropicModel
         LlmProviderType.CUSTOM_OPENAI -> routerConfig.customModel.ifBlank { "custom" }
-        LlmProviderType.LOCAL_LLAMA -> routerConfig.activeLocalModelFile
     }
 
     Column(

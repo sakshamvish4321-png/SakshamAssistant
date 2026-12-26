@@ -61,7 +61,7 @@ object LiveProtocol {
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", JsonObject().apply {
                     addProperty("disabled", false)
-                    addProperty("silenceDurationMs", 600)
+                    addProperty("silenceDurationMs", 320)
                 })
             })
 

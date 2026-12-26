@@ -165,6 +165,7 @@ class ScreenInspector(private val context: Context) {
 
     private fun captureOnWorker(service: CailinAccessibilityService): ScreenSnapshot {
         val activeRoot = service.findActiveRoot()
+        runCatching { activeRoot?.refresh() }
         val pkg = runCatching { activeRoot?.packageName?.toString() }.getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: service.foregroundPackage.ifEmpty { "unknown" }

@@ -7,8 +7,6 @@ import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.LlmProviderType
 import com.cailin.assistant.data.LlmRouterConfig
 import com.cailin.assistant.engine.NetworkMonitor
-import com.cailin.assistant.llm.LocalLlmEngine
-import com.cailin.assistant.llm.ModelManager
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -21,7 +19,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 data class ChatTurnInput(
-    val role: String, // "user" or "assistant"
+    val role: String,
     val text: String
 )
 
@@ -42,20 +40,18 @@ data class LlmReply(
 )
 
 /**
- * Multi-LLM Router with Smart Model Selection, Advanced Reasoning Mode,
- * Multimodal payloads, and Automatic Online/Offline Failover.
+ * Cloud Multi-LLM Router with Smart Model Selection, Reasoning Mode,
+ * Multimodal payloads, and Automatic Provider Failover (local llama.cpp LLM removed).
  */
 class MultiLlmRouter(
     private val apiKeyStore: ApiKeyStore,
     private val providerStore: LlmProviderStore,
-    private val networkMonitor: NetworkMonitor,
-    private val localLlmEngine: LocalLlmEngine,
-    private val modelManager: ModelManager
+    private val networkMonitor: NetworkMonitor
 ) {
     private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
         .build()
 
     suspend fun generate(
@@ -63,8 +59,7 @@ class MultiLlmRouter(
         systemPrompt: String,
         history: List<ChatTurnInput> = emptyList(),
         attachments: List<MediaAttachmentPayload> = emptyList(),
-        forceReasoning: Boolean? = null,
-        onLocalToken: ((String) -> Unit)? = null
+        forceReasoning: Boolean? = null
     ): LlmReply = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         val cfg = providerStore.current()
@@ -73,24 +68,27 @@ class MultiLlmRouter(
             cfg.routingMode == AiRoutingMode.PREFER_REASONING ||
             looksComplex(prompt))
 
-        val candidates = buildCandidateChain(cfg, online, attachments.isNotEmpty())
+        if (!online) {
+            return@withContext fail(
+                LlmProviderType.GEMINI,
+                "offline",
+                started,
+                "Device is offline. Connect to internet for AI responses."
+            )
+        }
+
+        val candidates = buildCandidateChain(cfg, attachments.isNotEmpty())
         if (candidates.isEmpty()) {
-            return@withContext LlmReply(
-                ok = false,
-                text = "",
-                providerUsed = LlmProviderType.LOCAL_LLAMA,
-                modelUsed = "none",
-                latencyMs = System.currentTimeMillis() - started,
-                error = if (online) {
-                    "Add an API key in Settings or install an offline GGUF model."
-                } else {
-                    "Device is offline and no local GGUF model is installed."
-                }
+            return@withContext fail(
+                LlmProviderType.GEMINI,
+                "none",
+                started,
+                "Add a Gemini, OpenAI, or Claude API key in Settings."
             )
         }
 
         val effectiveSystem = if (useReasoning) {
-            "$systemPrompt\n\nREASONING MODE: Think carefully step by step, verify edge cases, and give a clear structured final answer."
+            "$systemPrompt\n\nREASONING MODE: Think carefully step by step and give a clear, accurate final answer."
         } else {
             systemPrompt
         }
@@ -136,13 +134,6 @@ class MultiLlmRouter(
                     history = history,
                     startedAt = started
                 )
-                LlmProviderType.LOCAL_LLAMA -> callLocalLlama(
-                    prompt = prompt,
-                    systemPrompt = effectiveSystem,
-                    cfg = cfg,
-                    onToken = onLocalToken,
-                    startedAt = started
-                )
             }
             if (attempt.ok) {
                 return@withContext attempt.copy(usedFallback = index > 0)
@@ -150,57 +141,39 @@ class MultiLlmRouter(
             lastErr = attempt.error
         }
 
-        LlmReply(
-            ok = false,
-            text = "",
-            providerUsed = candidates.first(),
-            modelUsed = "unavailable",
-            latencyMs = System.currentTimeMillis() - started,
-            error = lastErr.ifBlank { "All AI providers failed." }
+        fail(
+            candidates.first(),
+            "unavailable",
+            started,
+            lastErr.ifBlank { "All AI providers failed." }
         )
     }
 
-    private fun buildCandidateChain(
-        cfg: LlmRouterConfig,
-        online: Boolean,
-        hasMedia: Boolean
-    ): List<LlmProviderType> {
-        val localReady = modelManager.isModelInstalled() || localLlmEngine.isLoaded()
+    private fun buildCandidateChain(cfg: LlmRouterConfig, hasMedia: Boolean): List<LlmProviderType> {
         val hasGemini = apiKeyStore.getKey().isNotBlank()
         val hasOpenAi = providerStore.getOpenAiKey().isNotBlank()
         val hasAnthropic = providerStore.getAnthropicKey().isNotBlank()
         val hasCustom = cfg.customBaseUrl.isNotBlank() && cfg.customModel.isNotBlank()
 
-        if (cfg.routingMode == AiRoutingMode.LOCAL_ONLY) {
-            return if (localReady) listOf(LlmProviderType.LOCAL_LLAMA) else emptyList()
-        }
-
         val onlineList = mutableListOf<LlmProviderType>()
-        if (online) {
-            if (hasMedia && hasGemini) {
-                onlineList.add(LlmProviderType.GEMINI)
-            }
-            fun addIfConfigured(p: LlmProviderType) {
-                if (p in onlineList) return
-                val ready = when (p) {
-                    LlmProviderType.GEMINI -> hasGemini
-                    LlmProviderType.OPENAI -> hasOpenAi
-                    LlmProviderType.ANTHROPIC -> hasAnthropic
-                    LlmProviderType.CUSTOM_OPENAI -> hasCustom
-                    LlmProviderType.LOCAL_LLAMA -> false
-                }
-                if (ready) onlineList.add(p)
-            }
-            addIfConfigured(cfg.preferredProvider)
-            addIfConfigured(LlmProviderType.GEMINI)
-            addIfConfigured(LlmProviderType.OPENAI)
-            addIfConfigured(LlmProviderType.ANTHROPIC)
-            addIfConfigured(LlmProviderType.CUSTOM_OPENAI)
+        if (hasMedia && hasGemini) {
+            onlineList.add(LlmProviderType.GEMINI)
         }
-
-        if (cfg.routingMode != AiRoutingMode.ONLINE_ONLY && localReady) {
-            onlineList.add(LlmProviderType.LOCAL_LLAMA)
+        fun addIfConfigured(p: LlmProviderType) {
+            if (p in onlineList) return
+            val ready = when (p) {
+                LlmProviderType.GEMINI -> hasGemini
+                LlmProviderType.OPENAI -> hasOpenAi
+                LlmProviderType.ANTHROPIC -> hasAnthropic
+                LlmProviderType.CUSTOM_OPENAI -> hasCustom
+            }
+            if (ready) onlineList.add(p)
         }
+        addIfConfigured(cfg.preferredProvider)
+        addIfConfigured(LlmProviderType.GEMINI)
+        addIfConfigured(LlmProviderType.OPENAI)
+        addIfConfigured(LlmProviderType.ANTHROPIC)
+        addIfConfigured(LlmProviderType.CUSTOM_OPENAI)
         return onlineList
     }
 
@@ -222,9 +195,7 @@ class MultiLlmRouter(
         startedAt: Long
     ): LlmReply {
         val key = apiKeyStore.getKey()
-        if (key.isBlank()) {
-            return fail(LlmProviderType.GEMINI, model, startedAt, "Gemini API key not set.")
-        }
+        if (key.isBlank()) return fail(LlmProviderType.GEMINI, model, startedAt, "Gemini API key not set.")
         val cleanModel = model.removePrefix("models/")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$key"
 
@@ -387,9 +358,7 @@ class MultiLlmRouter(
         history: List<ChatTurnInput>,
         startedAt: Long
     ): LlmReply {
-        if (apiKey.isBlank()) {
-            return fail(LlmProviderType.ANTHROPIC, model, startedAt, "Anthropic key missing.")
-        }
+        if (apiKey.isBlank()) return fail(LlmProviderType.ANTHROPIC, model, startedAt, "Anthropic key missing.")
         val messages = JsonArray().apply {
             history.takeLast(12).forEach { turn ->
                 add(JsonObject().apply {
@@ -434,49 +403,6 @@ class MultiLlmRouter(
                 }
             }
         }.getOrElse { fail(LlmProviderType.ANTHROPIC, model, startedAt, it.message ?: "Claude request failed.") }
-    }
-
-    private suspend fun callLocalLlama(
-        prompt: String,
-        systemPrompt: String,
-        cfg: LlmRouterConfig,
-        onToken: ((String) -> Unit)?,
-        startedAt: Long
-    ): LlmReply {
-        val modelFile = modelManager.getModelFile(cfg.activeLocalModelFile)
-            ?: return fail(LlmProviderType.LOCAL_LLAMA, "local", startedAt, "No local GGUF model installed.")
-
-        val loaded = localLlmEngine.loadModel(
-            modelFile = modelFile,
-            systemPrompt = systemPrompt,
-            contextSize = cfg.localContextSize,
-            threadCount = cfg.localThreads
-        )
-        if (!loaded) {
-            return fail(
-                LlmProviderType.LOCAL_LLAMA,
-                modelFile.name,
-                startedAt,
-                localLlmEngine.lastError.value ?: "Failed to load local GGUF model."
-            )
-        }
-        val result = localLlmEngine.generateReply(
-            userMessage = prompt,
-            maxTokens = 512
-        ) { token -> onToken?.invoke(token) }
-        val reply = result.getOrElse {
-            return fail(
-                LlmProviderType.LOCAL_LLAMA,
-                modelFile.name,
-                startedAt,
-                it.message ?: "Local inference failed."
-            )
-        }
-        return if (reply.isBlank()) {
-            fail(LlmProviderType.LOCAL_LLAMA, modelFile.name, startedAt, "Local model produced empty output.")
-        } else {
-            LlmReply(true, reply.trim(), LlmProviderType.LOCAL_LLAMA, modelFile.name, System.currentTimeMillis() - startedAt)
-        }
     }
 
     private fun fail(provider: LlmProviderType, model: String, startedAt: Long, error: String) =

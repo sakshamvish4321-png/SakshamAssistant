@@ -93,6 +93,7 @@ class ScreenActions(
 
         val performed = service.runOnWorkerBlocking {
             val node = inspector.findNodeByPath(service, element.nodePath, element.windowId)
+            runCatching { node?.refresh() }
             val ok = runCatching { node?.performAction(actionId) ?: false }.getOrDefault(false)
             if (ok) {
                 true
@@ -144,6 +145,7 @@ class ScreenActions(
         val ok = service.runOnWorkerBlocking {
             val node = inspector.findNodeByPath(service, element.nodePath, element.windowId)
                 ?: return@runOnWorkerBlocking false
+            runCatching { node.refresh() }
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
 

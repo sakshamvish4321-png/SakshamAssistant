@@ -210,5 +210,70 @@ class CailinForegroundService : Service() {
                 context.stopService(Intent(context, CailinForegroundService::class.java))
             }
         }
+
+        /**
+         * Wakes the display and brings Cailin's Sakura Orb over the lock screen
+         * when activated hands-free while locked.
+         */
+        @Suppress("DEPRECATION")
+        fun wakeLockScreenUi(context: Context) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val screenWake = runCatching {
+                pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
+                    "Cailin::LockScreenWake"
+                ).apply { acquire(5_000L) }
+            }.getOrNull()
+
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                action = CailinConstants.ACTION_LOCKSCREEN_ASSIST
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+            }
+
+            val directStarted = runCatching {
+                context.startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
+
+            if (!directStarted) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val wakeChannelId = "cailin_lock_wake_channel"
+                val ch = NotificationChannel(
+                    wakeChannelId,
+                    "Cailin Lockscreen Wake",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(ch)
+                val fullIntent = PendingIntent.getActivity(
+                    context,
+                    201,
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notif = NotificationCompat.Builder(context, wakeChannelId)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Cailin Listening")
+                    .setContentText("Tap to view Cailin")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setFullScreenIntent(fullIntent, true)
+                    .setTimeoutAfter(4_000L)
+                    .setAutoCancel(true)
+                    .build()
+                nm.notify(1010, notif)
+            }
+            runCatching {
+                if (screenWake?.isHeld == true) screenWake.release()
+            }
+        }
     }
 }

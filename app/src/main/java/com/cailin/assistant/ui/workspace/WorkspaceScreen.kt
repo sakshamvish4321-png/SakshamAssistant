@@ -47,7 +47,6 @@ fun WorkspaceScreen(
     sharedText: String,
     onConsumeShared: () -> Unit,
     onPickFiles: () -> Unit,
-    onImportGguf: () -> Unit,
     hasCameraPermission: () -> Boolean,
     onRequestCameraPermission: () -> Unit,
     onBack: () -> Unit
@@ -64,8 +63,6 @@ fun WorkspaceScreen(
     val memories by controller.memoryStore.memories.collectAsState()
     val routerConfig by controller.llmProviderStore.config.collectAsState()
     val isOnline by controller.networkMonitor.isOnline.collectAsState()
-    val installState by controller.modelManager.installState.collectAsState()
-    val loadState by controller.localLlmEngine.loadState.collectAsState()
     val agentState by controller.agentEngine.state.collectAsState()
     val workflows by controller.workflowStore.workflows.collectAsState()
     val scheduledTasks by controller.workflowStore.scheduledTasks.collectAsState()
@@ -243,23 +240,13 @@ fun WorkspaceScreen(
                         openAiKeySet = controller.llmProviderStore.getOpenAiKey().isNotBlank(),
                         anthropicKeySet = controller.llmProviderStore.getAnthropicKey().isNotBlank(),
                         githubTokenSet = controller.llmProviderStore.getGitHubToken().isNotBlank(),
-                        installState = installState,
-                        loadState = loadState,
-                        installedModels = controller.modelManager.listInstalledModels(),
                         onSelectRoutingMode = { controller.llmProviderStore.setRoutingMode(it) },
                         onSelectVoicePolicy = { controller.llmProviderStore.setVoiceEnginePolicy(it) },
                         onSelectProvider = { controller.llmProviderStore.setPreferredProvider(it) },
                         onSaveOpenAi = { key, model -> controller.llmProviderStore.setOpenAiConfig(key, model) },
                         onSaveAnthropic = { key, model -> controller.llmProviderStore.setAnthropicConfig(key, model) },
                         onSaveCustomEndpoint = { u, k, m -> controller.llmProviderStore.setCustomEndpointConfig(u, k, m) },
-                        onSaveGitHubToken = { controller.llmProviderStore.setGitHubToken(it) },
-                        onDownloadPreset = { controller.modelManager.startPresetDownload(it) },
-                        onCancelDownload = { controller.modelManager.cancelDownload() },
-                        onImportGguf = onImportGguf,
-                        onSelectLocalModel = { controller.llmProviderStore.setLocalRuntime(modelFileName = it) },
-                        onDeleteLocalModel = { controller.modelManager.deleteModel(it) },
-                        onSelectContextSize = { controller.llmProviderStore.setLocalRuntime(contextSize = it) },
-                        onSelectThreads = { controller.llmProviderStore.setLocalRuntime(threads = it) }
+                        onSaveGitHubToken = { controller.llmProviderStore.setGitHubToken(it) }
                     )
                 }
             }

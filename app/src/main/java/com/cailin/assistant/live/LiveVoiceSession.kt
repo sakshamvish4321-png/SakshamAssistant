@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -51,6 +52,8 @@ class LiveVoiceSession(
     private val lastActivityMs = AtomicLong(0L)
     private val pendingVoiceSwitch = AtomicReference<String?>(null)
     private val pendingInitialPrompt = AtomicReference<String?>(null)
+    private val preSetupLock = Any()
+    private val preSetupQueue = ArrayDeque<ByteArray>(80)
 
     private val micRingLock = Any()
     private val micRing = ByteArray(LIVE_RING_BYTES)
@@ -78,11 +81,14 @@ class LiveVoiceSession(
         pendingVoiceSwitch.set(null)
         pendingInitialPrompt.set(initialPrompt?.trim()?.takeIf { it.isNotEmpty() })
         resetMicRing()
+        synchronized(preSetupLock) { preSetupQueue.clear() }
         toolDispatcher.resetSession()
         securityStore.recordSessionStart()
         lastActivityMs.set(System.currentTimeMillis())
 
         onState(OrbState.THINKING)
+        // Start WebSocket handshake in parallel with audio setup for minimum first-byte latency.
+        openSocket(preferences.getVoice())
         router.acquire()
         ChimePlayer.playConnectChime()
 
@@ -100,9 +106,16 @@ class LiveVoiceSession(
         val recorder = MicRecorder(
             onChunk = { chunk ->
                 appendMicRing(chunk)
-                if (!active.get() || !setupReady.get()) return@MicRecorder
+                if (!active.get()) return@MicRecorder
                 val energy = estimateActiveAudio(chunk)
                 if (energy) lastActivityMs.set(System.currentTimeMillis())
+                if (!setupReady.get()) {
+                    synchronized(preSetupLock) {
+                        if (preSetupQueue.size >= 75) preSetupQueue.removeFirst()
+                        preSetupQueue.addLast(chunk)
+                    }
+                    return@MicRecorder
+                }
                 client?.sendJson(LiveProtocol.buildAudioChunk(chunk))
             },
             onAudioLevel = { lvl ->
@@ -123,7 +136,6 @@ class LiveVoiceSession(
             return
         }
 
-        openSocket(preferences.getVoice())
         startWatchdog()
     }
 
@@ -196,6 +208,14 @@ class LiveVoiceSession(
                 reconnectAttempts.set(0)
                 lastActivityMs.set(System.currentTimeMillis())
                 onState(OrbState.LISTENING)
+                val buffered = synchronized(preSetupLock) {
+                    val copy = preSetupQueue.toList()
+                    preSetupQueue.clear()
+                    copy
+                }
+                for (pcm in buffered) {
+                    client?.sendJson(LiveProtocol.buildAudioChunk(pcm))
+                }
                 pendingInitialPrompt.getAndSet(null)?.let { promptText ->
                     client?.sendJson(LiveProtocol.buildUserTextTurn(promptText))
                 }
@@ -364,6 +384,7 @@ class LiveVoiceSession(
             resetMicRing()
             toolDispatcher.clearHistory()
         }
+        synchronized(preSetupLock) { preSetupQueue.clear() }
         onAudioLevel(0f)
         onState(OrbState.STANDBY)
         if (notifyEnded) onEnded()

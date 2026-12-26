@@ -82,7 +82,7 @@ class VoicePrintStore(context: Context) {
     }
 
     fun setThreshold(value: Float) {
-        val clamped = value.coerceIn(0.68f, 0.90f)
+        val clamped = value.coerceIn(0.55f, 0.88f)
         runCatching {
             prefs.edit().putFloat(KEY_THRESHOLD, clamped).apply()
         }
@@ -100,11 +100,11 @@ class VoicePrintStore(context: Context) {
         }.getOrDefault(false)
         _threshold.value = runCatching {
             prefs.getFloat(KEY_THRESHOLD, DEFAULT_THRESHOLD)
-        }.getOrDefault(DEFAULT_THRESHOLD).coerceIn(0.68f, 0.90f)
+        }.getOrDefault(DEFAULT_THRESHOLD).coerceIn(0.55f, 0.88f)
     }
 
     companion object {
-        const val DEFAULT_THRESHOLD = 0.78f
+        const val DEFAULT_THRESHOLD = 0.68f
         private const val PREFS_FILE = "cailin_voice_secure_prefs"
         private const val KEY_EMBEDDING = "voiceprint_embedding"
         private const val KEY_ENROLLED_AT = "voiceprint_enrolled_at"

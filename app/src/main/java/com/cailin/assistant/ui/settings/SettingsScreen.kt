@@ -99,6 +99,8 @@ fun SettingsScreen(
     onEnrollVoiceSamples: (List<ByteArray>) -> Boolean,
     onTestVoiceMatch: (ByteArray) -> VoiceMatchResult,
     onToggleVoiceMatch: (Boolean) -> Unit,
+    voiceMatchThreshold: Float = 0.68f,
+    onChangeVoiceMatchThreshold: (Float) -> Unit = {},
     onClearVoicePrint: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -364,6 +366,7 @@ fun SettingsScreen(
                     VoiceMatchScreen(
                         hasVoicePrint = hasVoicePrint,
                         voiceMatchEnabled = voiceMatchEnabled,
+                        threshold = voiceMatchThreshold,
                         hasMicPermission = hasMicPermission,
                         onRequestMicPermission = onRequestMicPermission,
                         onPauseWakeWord = onPauseWakeWord,
@@ -372,6 +375,7 @@ fun SettingsScreen(
                         onEnrollSamples = onEnrollVoiceSamples,
                         onTestMatch = onTestVoiceMatch,
                         onToggleEnabled = onToggleVoiceMatch,
+                        onChangeThreshold = onChangeVoiceMatchThreshold,
                         onClearVoicePrint = onClearVoicePrint,
                         onBack = { page = SettingsPage.MAIN }
                     )

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,6 +42,7 @@ import kotlin.math.roundToInt
 fun VoiceMatchScreen(
     hasVoicePrint: Boolean,
     voiceMatchEnabled: Boolean,
+    threshold: Float = 0.68f,
     hasMicPermission: () -> Boolean,
     onRequestMicPermission: () -> Unit,
     onPauseWakeWord: () -> Unit,
@@ -48,6 +51,7 @@ fun VoiceMatchScreen(
     onEnrollSamples: (List<ByteArray>) -> Boolean,
     onTestMatch: (ByteArray) -> VoiceMatchResult,
     onToggleEnabled: (Boolean) -> Unit,
+    onChangeThreshold: (Float) -> Unit = {},
     onClearVoicePrint: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -273,6 +277,44 @@ fun VoiceMatchScreen(
                 .height(hairline)
                 .background(palette.divider)
         )
+
+        if (hasVoicePrint) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "match threshold",
+                    style = CailinTextStyles.statusMono,
+                    color = palette.secondary
+                )
+                Slider(
+                    value = threshold,
+                    onValueChange = onChangeThreshold,
+                    valueRange = 0.55f..0.88f,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.accent,
+                        activeTrackColor = palette.accent,
+                        inactiveTrackColor = palette.divider
+                    )
+                )
+                Text(
+                    text = "${(threshold * 100).roundToInt()}%",
+                    style = CailinTextStyles.statusMono,
+                    color = palette.foreground
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(hairline)
+                    .background(palette.divider)
+            )
+        }
 
         if (hasVoicePrint) {
             Row(

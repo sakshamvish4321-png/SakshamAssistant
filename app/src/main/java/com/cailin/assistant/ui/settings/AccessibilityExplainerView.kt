@@ -71,7 +71,7 @@ fun AccessibilityExplainerView(
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = "android 13+ sideloaded apk steps",
+            text = "android 13–17 sideloaded apk steps",
             style = CailinTextStyles.statusMono,
             color = palette.secondary
         )

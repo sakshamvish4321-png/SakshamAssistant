@@ -4,9 +4,11 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.VoicePrintStore
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.log10
@@ -75,10 +77,22 @@ class VoiceMatcher(private val store: VoicePrintStore) {
         if (pcmBytes.size < FRAME_SIZE * 2 * MIN_VOICED_FRAMES) return null
         val sampleCount = pcmBytes.size / 2
         val raw = FloatArray(sampleCount)
+        var meanDc = 0.0
+        var maxAbs = 0f
         for (i in 0 until sampleCount) {
             val lo = pcmBytes[i * 2].toInt() and 0xFF
             val hi = pcmBytes[i * 2 + 1].toInt()
-            raw[i] = ((hi shl 8) or lo).toShort() / 32768f
+            val v = ((hi shl 8) or lo).toShort() / 32768f
+            raw[i] = v
+            meanDc += v
+            val a = abs(v)
+            if (a > maxAbs) maxAbs = a
+        }
+        if (maxAbs < 0.004f) return null
+        val dc = (meanDc / sampleCount).toFloat()
+        val normGain = if (maxAbs > 0.004f) (0.85f / maxAbs).coerceAtMost(25f) else 1f
+        for (i in 0 until sampleCount) {
+            raw[i] = (raw[i] - dc) * normGain
         }
 
         // Pre-emphasis filter
@@ -108,8 +122,8 @@ class VoiceMatcher(private val store: VoicePrintStore) {
         val sorted = frameEnergies.sorted()
         val noiseFloor = sorted[(sorted.size * 0.2f).toInt().coerceIn(0, sorted.lastIndex)]
         val peakEnergy = sorted.last()
-        if (peakEnergy < 0.012f) return null
-        val energyThreshold = max(0.010f, max(noiseFloor * 2.2f, peakEnergy * 0.14f))
+        if (peakEnergy < 0.010f) return null
+        val energyThreshold = max(0.006f, max(noiseFloor * 1.8f, peakEnergy * 0.10f))
 
         val voicedMfccs = mutableListOf<FloatArray>()
         val fftRe = FloatArray(FFT_SIZE)
@@ -250,7 +264,7 @@ class VoiceMatcher(private val store: VoicePrintStore) {
         private const val FFT_SIZE = 512
         private const val NUM_MEL_FILTERS = 26
         private const val NUM_MFCC = 13
-        private const val MIN_VOICED_FRAMES = 12
+        private const val MIN_VOICED_FRAMES = 7
 
         private val HAMMING_WINDOW: FloatArray by lazy {
             FloatArray(FRAME_SIZE) { n ->
@@ -339,6 +353,9 @@ class VoiceMatcher(private val store: VoicePrintStore) {
                 candidate.release()
             }
             val activeRecord = record ?: return null
+            val ns = if (NoiseSuppressor.isAvailable()) {
+                runCatching { NoiseSuppressor.create(activeRecord.audioSessionId)?.apply { enabled = true } }.getOrNull()
+            } else null
 
             val totalBytes = ((SAMPLE_RATE * 2) * durationMs / 1000L).toInt()
             val out = ByteArray(totalBytes)
@@ -354,6 +371,7 @@ class VoiceMatcher(private val store: VoicePrintStore) {
                     onLevel(computeLevel(buf, read))
                 }
             } finally {
+                runCatching { ns?.release() }
                 runCatching { activeRecord.stop() }
                 runCatching { activeRecord.release() }
                 onLevel(0f)

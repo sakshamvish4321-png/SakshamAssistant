@@ -54,7 +54,7 @@ class PcmPlayer(
         val audioTrack = AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(minBuf * 2)
+            .setBufferSizeInBytes(minBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
@@ -65,9 +65,9 @@ class PcmPlayer(
         worker = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             while (running.get()) {
-                val chunk = queue.poll(80, TimeUnit.MILLISECONDS)
+                val chunk = queue.poll(25, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
-                    if (speaking.get() && System.currentTimeMillis() - lastPlaybackMs.get() > 260L) {
+                    if (speaking.get() && System.currentTimeMillis() - lastPlaybackMs.get() > 150L) {
                         speaking.set(false)
                         onAudioLevel(0f)
                         onSpeakingChanged(false)

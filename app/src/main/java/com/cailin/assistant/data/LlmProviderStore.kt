@@ -7,28 +7,24 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class AiRoutingMode(val label: String) {
     AUTO_SMART("smart auto"),
     PREFER_FAST("fast"),
-    PREFER_REASONING("reasoning"),
-    ONLINE_ONLY("online only"),
-    LOCAL_ONLY("offline local")
+    PREFER_REASONING("reasoning")
 }
 
 enum class VoiceEnginePolicy(val label: String) {
-    AUTO_SWITCH("auto online/offline"),
     ONLINE_LIVE("gemini live"),
-    OFFLINE_LOCAL("offline voice")
+    FAST_LIVE("gemini fast")
 }
 
 enum class LlmProviderType(val label: String) {
     GEMINI("gemini"),
     OPENAI("openai"),
     ANTHROPIC("claude"),
-    CUSTOM_OPENAI("custom endpoint"),
-    LOCAL_LLAMA("local llama.cpp")
+    CUSTOM_OPENAI("custom endpoint")
 }
 
 data class LlmRouterConfig(
     val routingMode: AiRoutingMode = AiRoutingMode.AUTO_SMART,
-    val voiceEnginePolicy: VoiceEnginePolicy = VoiceEnginePolicy.AUTO_SWITCH,
+    val voiceEnginePolicy: VoiceEnginePolicy = VoiceEnginePolicy.ONLINE_LIVE,
     val preferredProvider: LlmProviderType = LlmProviderType.GEMINI,
     val reasoningMode: Boolean = false,
     val geminiFastModel: String = "gemini-2.5-flash",
@@ -36,10 +32,7 @@ data class LlmRouterConfig(
     val openaiModel: String = "gpt-4o-mini",
     val anthropicModel: String = "claude-sonnet-4-20250514",
     val customBaseUrl: String = "",
-    val customModel: String = "",
-    val activeLocalModelFile: String = CailinConstants.LOCAL_MODEL_FILENAME,
-    val localContextSize: Int = CailinConstants.DEFAULT_LOCAL_CONTEXT_SIZE,
-    val localThreads: Int = CailinConstants.DEFAULT_LOCAL_THREADS
+    val customModel: String = ""
 )
 
 /**
@@ -110,26 +103,6 @@ class LlmProviderStore(private val vault: EncryptedVault) {
         }
     }
 
-    fun setLocalRuntime(modelFileName: String? = null, contextSize: Int? = null, threads: Int? = null) =
-        update { cur ->
-            val nextFile = (modelFileName ?: cur.activeLocalModelFile).trim()
-                .ifEmpty { CailinConstants.LOCAL_MODEL_FILENAME }
-            val nextCtx = (contextSize ?: cur.localContextSize).coerceIn(512, 8192)
-            val nextThreads = (threads ?: cur.localThreads).coerceIn(1, 8)
-            vault.putString(KEY_LOCAL_FILE, nextFile)
-            vault.putInt(KEY_LOCAL_CTX, nextCtx)
-            vault.putInt(KEY_LOCAL_THREADS, nextThreads)
-            cur.copy(
-                activeLocalModelFile = nextFile,
-                localContextSize = nextCtx,
-                localThreads = nextThreads
-            )
-        }
-
-    fun getOpenAiKey(): String = vault.getString(KEY_OPENAI_API, "")
-    fun getAnthropicKey(): String = vault.getString(KEY_ANTHROPIC_API, "")
-    fun getCustomKey(): String = vault.getString(KEY_CUSTOM_API, "")
-
     fun setGitHubToken(token: String) = vault.putString(KEY_GITHUB_TOKEN, token.trim())
     fun getGitHubToken(): String = vault.getString(KEY_GITHUB_TOKEN, "")
 
@@ -138,8 +111,8 @@ class LlmProviderStore(private val vault: EncryptedVault) {
             it.name == vault.getString(KEY_ROUTING_MODE, AiRoutingMode.AUTO_SMART.name)
         } ?: AiRoutingMode.AUTO_SMART
         val voicePol = VoiceEnginePolicy.entries.firstOrNull {
-            it.name == vault.getString(KEY_VOICE_POLICY, VoiceEnginePolicy.AUTO_SWITCH.name)
-        } ?: VoiceEnginePolicy.AUTO_SWITCH
+            it.name == vault.getString(KEY_VOICE_POLICY, VoiceEnginePolicy.ONLINE_LIVE.name)
+        } ?: VoiceEnginePolicy.ONLINE_LIVE
         val prefProv = LlmProviderType.entries.firstOrNull {
             it.name == vault.getString(KEY_PREFERRED_PROVIDER, LlmProviderType.GEMINI.name)
         } ?: LlmProviderType.GEMINI
@@ -154,10 +127,7 @@ class LlmProviderStore(private val vault: EncryptedVault) {
             openaiModel = vault.getString(KEY_OPENAI_MODEL, "gpt-4o-mini"),
             anthropicModel = vault.getString(KEY_ANTHROPIC_MODEL, "claude-sonnet-4-20250514"),
             customBaseUrl = vault.getString(KEY_CUSTOM_URL, ""),
-            customModel = vault.getString(KEY_CUSTOM_MODEL, ""),
-            activeLocalModelFile = vault.getString(KEY_LOCAL_FILE, CailinConstants.LOCAL_MODEL_FILENAME),
-            localContextSize = vault.getInt(KEY_LOCAL_CTX, CailinConstants.DEFAULT_LOCAL_CONTEXT_SIZE),
-            localThreads = vault.getInt(KEY_LOCAL_THREADS, CailinConstants.DEFAULT_LOCAL_THREADS)
+            customModel = vault.getString(KEY_CUSTOM_MODEL, "")
         )
     }
 

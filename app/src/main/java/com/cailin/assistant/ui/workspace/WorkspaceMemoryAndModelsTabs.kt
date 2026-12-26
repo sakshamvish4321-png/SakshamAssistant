@@ -21,23 +21,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.cailin.assistant.data.AiRoutingMode
-import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.KnowledgeDoc
 import com.cailin.assistant.data.LlmProviderType
 import com.cailin.assistant.data.LlmRouterConfig
 import com.cailin.assistant.data.UserProfile
 import com.cailin.assistant.data.VoiceEnginePolicy
-import com.cailin.assistant.llm.LocalModelLoadState
-import com.cailin.assistant.llm.LocalModelPreset
-import com.cailin.assistant.llm.ModelInstallState
-import com.cailin.assistant.llm.ModelManager
 import com.cailin.assistant.ui.settings.ChipSelectorRow
 import com.cailin.assistant.ui.settings.Hairline
 import com.cailin.assistant.ui.settings.MinimalInputField
 import com.cailin.assistant.ui.settings.SectionLabel
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
-import java.io.File
 
 @Composable
 fun WorkspaceMemoryTab(
@@ -147,23 +141,13 @@ fun WorkspaceModelsTab(
     openAiKeySet: Boolean,
     anthropicKeySet: Boolean,
     githubTokenSet: Boolean,
-    installState: ModelInstallState,
-    loadState: LocalModelLoadState,
-    installedModels: List<File>,
     onSelectRoutingMode: (AiRoutingMode) -> Unit,
     onSelectVoicePolicy: (VoiceEnginePolicy) -> Unit,
     onSelectProvider: (LlmProviderType) -> Unit,
     onSaveOpenAi: (String?, String?) -> Unit,
     onSaveAnthropic: (String?, String?) -> Unit,
     onSaveCustomEndpoint: (String?, String?, String?) -> Unit,
-    onSaveGitHubToken: (String) -> Unit,
-    onDownloadPreset: (LocalModelPreset) -> Unit,
-    onCancelDownload: () -> Unit,
-    onImportGguf: () -> Unit,
-    onSelectLocalModel: (String) -> Unit,
-    onDeleteLocalModel: (String) -> Unit,
-    onSelectContextSize: (Int) -> Unit,
-    onSelectThreads: (Int) -> Unit
+    onSaveGitHubToken: (String) -> Unit
 ) {
     val palette = LocalCailinPalette.current
     val hairline = with(LocalDensity.current) { 1.toDp() }
@@ -241,66 +225,6 @@ fun WorkspaceModelsTab(
                 }
             })
         }
-        Hairline(hairline)
-
-        SectionLabel("offline llama.cpp engine (${loadState.name.lowercase()})")
-        when (installState) {
-            is ModelInstallState.Downloading -> {
-                val pct = (installState.progress * 100).toInt()
-                val mb = installState.bytesRead / (1024 * 1024)
-                val totalMb = installState.totalBytes / (1024 * 1024)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("downloading: $pct% ($mb / $totalMb MB)", style = CailinTextStyles.statusMono, color = palette.accent)
-                    Text("cancel", style = CailinTextStyles.actionMono, color = palette.secondary, modifier = Modifier.clickable { onCancelDownload() })
-                }
-            }
-            is ModelInstallState.Verifying -> Text("verifying gguf...", style = CailinTextStyles.statusMono, color = palette.accent)
-            is ModelInstallState.Error -> Text("error: ${installState.message}", style = CailinTextStyles.statusMono, color = palette.secondary)
-            else -> Unit
-        }
-
-        ModelManager.MODEL_CATALOG.forEach { preset ->
-            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(preset.name, style = CailinTextStyles.body, color = palette.foreground)
-                    Text("~${preset.approxSizeMb} MB gguf", style = CailinTextStyles.statusMono, color = palette.secondary)
-                }
-                Text("download", style = CailinTextStyles.actionMono, color = palette.accent, modifier = Modifier.clickable { onDownloadPreset(preset) })
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.End) {
-            Text("+ import local .gguf file", style = CailinTextStyles.actionMono, color = palette.foreground, modifier = Modifier.clickable { onImportGguf() })
-        }
-
-        if (installedModels.isNotEmpty()) {
-            SectionLabel("installed offline models")
-            installedModels.forEach { file ->
-                val active = file.name == config.activeLocalModelFile
-                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        text = "${file.name} (${file.length() / (1024 * 1024)} MB)",
-                        style = CailinTextStyles.body,
-                        color = if (active) palette.accent else palette.foreground,
-                        modifier = Modifier.weight(1f).clickable { onSelectLocalModel(file.name) }
-                    )
-                    Text("del", style = CailinTextStyles.actionMono, color = palette.secondary, modifier = Modifier.clickable { onDeleteLocalModel(file.name) })
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-        Text("context window", style = CailinTextStyles.statusMono, color = palette.secondary)
-        ChipSelectorRow(
-            options = CailinConstants.SUPPORTED_CONTEXT_SIZES.map { it.toString() },
-            selected = config.localContextSize.toString(),
-            onSelect = { onSelectContextSize(it.toInt()) }
-        )
-        Text("cpu threads", style = CailinTextStyles.statusMono, color = palette.secondary)
-        ChipSelectorRow(
-            options = CailinConstants.SUPPORTED_THREAD_COUNTS.map { it.toString() },
-            selected = config.localThreads.toString(),
-            onSelect = { onSelectThreads(it.toInt()) }
-        )
         Spacer(modifier = Modifier.height(36.dp))
     }
 }

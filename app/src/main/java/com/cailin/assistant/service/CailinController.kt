@@ -26,15 +26,12 @@ import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
-import com.cailin.assistant.data.VoiceEnginePolicy
 import com.cailin.assistant.data.VoicePrintStore
 import com.cailin.assistant.data.WakeWordStore
 import com.cailin.assistant.wake.WakeEngineStatus
 import com.cailin.assistant.dev.DeveloperIntelligence
 import com.cailin.assistant.engine.NetworkMonitor
 import com.cailin.assistant.live.LiveVoiceSession
-import com.cailin.assistant.llm.LocalLlmEngine
-import com.cailin.assistant.llm.ModelManager
 import com.cailin.assistant.multimodal.MultimodalProcessor
 import com.cailin.assistant.system.ReminderStore
 import com.cailin.assistant.tools.DeviceUnlockHelper
@@ -42,7 +39,6 @@ import com.cailin.assistant.tools.PromptBuilder
 import com.cailin.assistant.tools.ToolDispatcher
 import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.voice.EmotionAnalyzer
-import com.cailin.assistant.voice.LocalVoiceSession
 import com.cailin.assistant.wake.VoiceMatchResult
 import com.cailin.assistant.wake.VoiceMatcher
 import com.cailin.assistant.wake.WakeWordEngine
@@ -81,14 +77,10 @@ class CailinController private constructor(context: Context) {
     val reminderStore = ReminderStore(appContext, encryptedVault)
     val workflowStore = WorkflowAndSchedulerStore(appContext, encryptedVault)
     val networkMonitor = NetworkMonitor(appContext)
-    val localLlmEngine = LocalLlmEngine(appContext)
-    val modelManager = ModelManager(appContext, scope)
     val multiLlmRouter = MultiLlmRouter(
         apiKeyStore = apiKeyStore,
         providerStore = llmProviderStore,
-        networkMonitor = networkMonitor,
-        localLlmEngine = localLlmEngine,
-        modelManager = modelManager
+        networkMonitor = networkMonitor
     )
     val multimodalProcessor = MultimodalProcessor(appContext)
     val webClient = WebIntelligenceClient(multiLlmRouter)
@@ -108,7 +100,6 @@ class CailinController private constructor(context: Context) {
     val unlockHelper = DeviceUnlockHelper(appContext, voicePrintStore)
 
     private lateinit var liveSession: LiveVoiceSession
-    private lateinit var localVoiceSession: LocalVoiceSession
     lateinit var agentEngine: AutonomousAgentEngine
         private set
 
@@ -148,7 +139,6 @@ class CailinController private constructor(context: Context) {
     private var errorJob: Job? = null
     private var transientErrorActive = false
     private var liveSessionActive = false
-    private var localSessionActive = false
 
     private val wakeWordEngine = WakeWordEngine(
         context = appContext,
@@ -201,38 +191,6 @@ class CailinController private constructor(context: Context) {
                 ensureWakeWordState()
             }
         )
-        localVoiceSession = LocalVoiceSession(
-            context = appContext,
-            scope = scope,
-            preferences = preferences,
-            localLlmEngine = localLlmEngine,
-            modelManager = modelManager,
-            chatHistoryStore = chatHistoryStore,
-            toolDispatcher = toolDispatcher,
-            onState = { state ->
-                _orbState.value = state
-                refreshStatusText()
-            },
-            onAudioLevel = { level ->
-                _audioLevel.value = level
-            },
-            onTranscriptUpdate = {},
-            onTransientError = { message ->
-                showTransientError(message)
-            },
-            onEnded = {
-                synchronized(micTransitionLock) {
-                    localSessionActive = false
-                }
-                _orbState.value = OrbState.STANDBY
-                refreshStatusText()
-                ensureWakeWordState()
-            }
-        )
-        localVoiceSession.ttsEngine.setBaseVoiceSettings(
-            preferences.getVoiceSpeed(),
-            preferences.getVoicePitch()
-        )
         refreshStatusText()
     }
 
@@ -243,17 +201,23 @@ class CailinController private constructor(context: Context) {
             ChimePlayer.playConnectChime()
         }
         val locked = unlockHelper.isDeviceLocked() || !unlockHelper.isScreenInteractive()
-        if (locked && voicePrintStore.isVoiceMatchEnabled()) {
-            val match = unlockHelper.verifyWakeUtterance(capturedPcm)
-            if (!match.matched) {
-                showTransientError("voice mismatch")
-                synchronized(micTransitionLock) {
-                    wakeWordEngine.stop()
+        if (locked) {
+            if (voicePrintStore.isVoiceMatchEnabled()) {
+                val match = unlockHelper.verifyWakeUtterance(capturedPcm)
+                val pct = (match.score * 100f).toInt().coerceIn(0, 100)
+                DiagnosticLogger.log("VoiceMatch", "score=$pct% matched=${match.matched} speech=${match.speechDetected}")
+                if (!match.matched) {
+                    showTransientError(if (match.speechDetected) "voice mismatch ($pct%)" else "voice not clear")
+                    synchronized(micTransitionLock) {
+                        wakeWordEngine.stop()
+                    }
+                    ensureWakeWordState()
+                    return
                 }
-                ensureWakeWordState()
-                return
+                unlockHelper.attemptUnlock(capturedPcm)
             }
-            unlockHelper.attemptUnlock(capturedPcm)
+            // Wake the lock screen so Cailin's Sakura Orb answers visibly on lock screen.
+            CailinForegroundService.wakeLockScreenUi(appContext)
         } else if (voicePrintStore.hasVoicePrint.value && capturedPcm.isNotEmpty()) {
             unlockHelper.verifyWakeUtterance(capturedPcm)
         }
@@ -267,7 +231,7 @@ class CailinController private constructor(context: Context) {
         onError: (String) -> Unit
     ): Boolean {
         synchronized(micTransitionLock) {
-            if (liveSessionActive || localSessionActive) {
+            if (liveSessionActive) {
                 onError("stop active voice session first")
                 return false
             }
@@ -285,10 +249,6 @@ class CailinController private constructor(context: Context) {
     fun updateVoiceSpeedAndPitch(speed: Float? = null, pitch: Float? = null) {
         if (speed != null) preferences.setVoiceSpeed(speed)
         if (pitch != null) preferences.setVoicePitch(pitch)
-        localVoiceSession.ttsEngine.setBaseVoiceSettings(
-            preferences.getVoiceSpeed(),
-            preferences.getVoicePitch()
-        )
     }
 
     fun hasMicPermission(): Boolean = ContextCompat.checkSelfPermission(
@@ -299,7 +259,7 @@ class CailinController private constructor(context: Context) {
     fun ensureWakeWordState() {
         scope.launch {
             synchronized(micTransitionLock) {
-                if (liveSessionActive || localSessionActive || !preferences.isWakeWordEnabled() || !hasMicPermission()) {
+                if (liveSessionActive || !preferences.isWakeWordEnabled() || !hasMicPermission()) {
                     wakeWordEngine.stop()
                     return@synchronized
                 }
@@ -337,31 +297,7 @@ class CailinController private constructor(context: Context) {
             showTransientError("allow microphone permission")
             return
         }
-        val policy = llmProviderStore.current().voiceEnginePolicy
-        val online = networkMonitor.isCurrentlyOnline()
         val key = apiKeyStore.getKey()
-
-        val shouldUseOffline = when (policy) {
-            VoiceEnginePolicy.OFFLINE_LOCAL -> true
-            VoiceEnginePolicy.ONLINE_LIVE -> false
-            VoiceEnginePolicy.AUTO_SWITCH -> !online || (key.isEmpty() && modelManager.isModelInstalled())
-        }
-
-        if (shouldUseOffline) {
-            if (!modelManager.isModelInstalled()) {
-                showTransientError(if (online) "add api key or local model" else "offline: install local model in workspace")
-                return
-            }
-            voicePreviewPlayer.stop()
-            synchronized(micTransitionLock) {
-                if (liveSessionActive || localSessionActive) return
-                wakeWordEngine.stop()
-                localSessionActive = true
-            }
-            localVoiceSession.start()
-            return
-        }
-
         if (key.isEmpty()) {
             _orbState.value = OrbState.STANDBY
             refreshStatusText()
@@ -370,7 +306,7 @@ class CailinController private constructor(context: Context) {
 
         voicePreviewPlayer.stop()
         synchronized(micTransitionLock) {
-            if (liveSessionActive || localSessionActive) return
+            if (liveSessionActive) return
             // Release wake word mic synchronously BEFORE live session opens AudioRecord.
             wakeWordEngine.stop()
             liveSessionActive = true
@@ -472,7 +408,7 @@ class CailinController private constructor(context: Context) {
         scope.launch {
             synchronized(micTransitionLock) {
                 wakeWordEngine.stop()
-                if (!liveSessionActive && !localSessionActive && preferences.isWakeWordEnabled() && hasMicPermission()) {
+                if (!liveSessionActive && preferences.isWakeWordEnabled() && hasMicPermission()) {
                     wakeWordEngine.start()
                 }
             }
@@ -494,10 +430,8 @@ class CailinController private constructor(context: Context) {
         toolDispatcher.cancelAll()
         voicePreviewPlayer.stop()
         liveSession.requestStop()
-        localVoiceSession.stop()
         synchronized(micTransitionLock) {
             liveSessionActive = false
-            localSessionActive = false
         }
         _orbState.value = OrbState.STANDBY
         _taskActive.value = false
@@ -506,7 +440,7 @@ class CailinController private constructor(context: Context) {
     }
 
     fun toggleSessionOnOrbTap() {
-        if (liveSessionActive || localSessionActive) {
+        if (liveSessionActive) {
             stopActiveSessionAndTasks()
         } else {
             startLiveSession()

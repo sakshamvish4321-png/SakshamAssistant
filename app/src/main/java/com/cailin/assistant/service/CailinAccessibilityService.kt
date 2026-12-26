@@ -1,6 +1,7 @@
 package com.cailin.assistant.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.os.Handler
@@ -10,6 +11,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.cailin.assistant.data.DiagnosticLogger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -30,12 +32,23 @@ class CailinAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        runCatching {
+            serviceInfo = serviceInfo?.apply {
+                flags = flags or
+                    AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                    AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+            }
+        }
         ensureWorkerReady()
         instance = this
+        DiagnosticLogger.log("Accessibility", "Service connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
         if (!pkg.isNullOrBlank()) {
             foregroundPackage = pkg
         }
@@ -47,11 +60,13 @@ class CailinAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         if (instance === this) instance = null
+        DiagnosticLogger.log("Accessibility", "Service unbound")
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        DiagnosticLogger.log("Accessibility", "Service destroyed")
         synchronized(threadLock) {
             runCatching { workerThread?.quitSafely() }
             workerThread = null
@@ -84,24 +99,32 @@ class CailinAccessibilityService : AccessibilityService() {
     fun findActiveRoot(): AccessibilityNodeInfo? {
         runCatching { rootInActiveWindow }
             .getOrNull()
-            ?.let { return it }
+            ?.let { root ->
+                runCatching { root.refresh() }
+                return root
+            }
 
         val winList = runCatching { windows }.getOrNull().orEmpty()
-        val prioritized = winList.sortedByDescending { win ->
-            var score = 0
-            if (win.isActive) score += 10
-            if (win.isFocused) score += 8
-            when (win.type) {
-                AccessibilityWindowInfo.TYPE_APPLICATION -> score += 6
-                AccessibilityWindowInfo.TYPE_SYSTEM -> score += 4
-                AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> score -= 5
-                AccessibilityWindowInfo.TYPE_INPUT_METHOD -> score -= 4
+        val prioritized = winList
+            .filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+            .sortedByDescending { win ->
+                var score = 0
+                if (win.isActive) score += 10
+                if (win.isFocused) score += 8
+                when (win.type) {
+                    AccessibilityWindowInfo.TYPE_APPLICATION -> score += 6
+                    AccessibilityWindowInfo.TYPE_SYSTEM -> score += 4
+                    AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> score -= 5
+                    AccessibilityWindowInfo.TYPE_INPUT_METHOD -> score -= 4
+                }
+                score
             }
-            score
-        }
         for (win in prioritized) {
             val root = runCatching { win.root }.getOrNull()
-            if (root != null) return root
+            if (root != null) {
+                runCatching { root.refresh() }
+                return root
+            }
         }
         return null
     }

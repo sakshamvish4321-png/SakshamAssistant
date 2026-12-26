@@ -110,6 +110,10 @@ class CailinPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_VOICE_CONV_MODE, enabled).apply()
         _continuousListening.value = enabled
     }
+    fun getSttLanguage(): String = prefs.getString(KEY_STT_LANG, "auto") ?: "auto"
+    fun setSttLanguage(lang: String) {
+        prefs.edit().putString(KEY_STT_LANG, lang.trim().ifEmpty { "auto" }).apply()
+    }
 
     fun isStartOnBootEnabled(): Boolean = _startOnBoot.value
     fun setStartOnBootEnabled(enabled: Boolean) {
@@ -149,12 +153,6 @@ class CailinPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_REDUCED_MOTION, enabled).apply()
         _reducedMotion.value = enabled
     }
-    fun getLocalContextSize(): Int = prefs.getInt(KEY_LOCAL_CTX, CailinConstants.DEFAULT_LOCAL_CONTEXT_SIZE)
-    fun getLocalThreadCount(): Int = prefs.getInt(KEY_LOCAL_THREADS, CailinConstants.DEFAULT_LOCAL_THREADS)
-    fun getSttLanguage(): String = prefs.getString(KEY_STT_LANG, "auto") ?: "auto"
-    fun setSttLanguage(lang: String) {
-        prefs.edit().putString(KEY_STT_LANG, lang.trim().ifEmpty { "auto" }).apply()
-    }
 
     fun isDarkTheme(): Boolean = _darkTheme.value
     fun isWakeWordEnabled(): Boolean = _wakeWordEnabled.value
@@ -171,8 +169,6 @@ class CailinPreferences(context: Context) {
         const val KEY_USER_NAME = "user_name"
         const val KEY_LANGUAGE = "language"
         const val KEY_VOICE_CONV_MODE = "voice_conv_mode"
-        const val KEY_LOCAL_CTX = "local_context_size"
-        const val KEY_LOCAL_THREADS = "local_thread_count"
         const val KEY_STT_LANG = "stt_language"
         const val KEY_START_ON_BOOT = "start_on_boot"
         const val KEY_VOICE_SPEED = "voice_speed"

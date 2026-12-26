@@ -37,7 +37,7 @@ object ChimePlayer {
             runCatching {
                 track.write(samples, 0, samples.size)
                 track.play()
-                Thread.sleep(220)
+                Thread.sleep(130)
                 track.stop()
             }
             runCatching { track.release() }
@@ -45,9 +45,9 @@ object ChimePlayer {
     }
 
     private fun buildTwoToneSamples(): ShortArray {
-        val tone1Samples = (SAMPLE_RATE * 0.075).toInt()
-        val gapSamples = (SAMPLE_RATE * 0.02).toInt()
-        val tone2Samples = (SAMPLE_RATE * 0.095).toInt()
+        val tone1Samples = (SAMPLE_RATE * 0.042).toInt()
+        val gapSamples = (SAMPLE_RATE * 0.012).toInt()
+        val tone2Samples = (SAMPLE_RATE * 0.056).toInt()
         val out = ShortArray(tone1Samples + gapSamples + tone2Samples)
 
         writeTone(out, 0, tone1Samples, 520.0, 0.14)

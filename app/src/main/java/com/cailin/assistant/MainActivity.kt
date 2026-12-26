@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.toArgb
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.data.ThemePreset
 import com.cailin.assistant.live.GeminiLiveClient
@@ -39,6 +40,7 @@ import com.cailin.assistant.service.CailinController
 import com.cailin.assistant.service.CailinForegroundService
 import com.cailin.assistant.service.CailinNotificationListener
 import com.cailin.assistant.ui.home.HomeScreen
+import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.ui.orb.SakuraPerformanceMode
 import com.cailin.assistant.ui.security.BiometricLockOverlay
 import com.cailin.assistant.ui.settings.PermissionStatusItem
@@ -67,6 +69,7 @@ class MainActivity : FragmentActivity() {
     private var sharedAttachmentsState = mutableStateOf<List<ProcessedAttachment>>(emptyList())
     private var sharedTextState = mutableStateOf("")
     private var openWorkspaceFromShare = mutableStateOf(false)
+    private var lockscreenAssistActiveState = mutableStateOf(false)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -88,16 +91,6 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             val processed = uris.take(5).map { controller.multimodalProcessor.processUri(it) }
             sharedAttachmentsState.value = sharedAttachmentsState.value + processed
-        }
-    }
-
-    private val ggufImportLauncher = registerForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            lifecycleScope.launch {
-                controller.modelManager.importLocalModel(uri)
-            }
         }
     }
 
@@ -143,6 +136,7 @@ class MainActivity : FragmentActivity() {
         )
         requestInitialPermissionsIfNeeded()
         handleShareIntent(intent)
+        handleLockscreenAssistIntent(intent)
 
         setContent {
             val darkTheme by controller.preferences.darkTheme.collectAsState()
@@ -153,6 +147,7 @@ class MainActivity : FragmentActivity() {
             val maskedKey by controller.apiKeyStore.maskedKey.collectAsState()
             val hasVoicePrint by controller.voicePrintStore.hasVoicePrint.collectAsState()
             val voiceMatchEnabled by controller.voicePrintStore.voiceMatchEnabled.collectAsState()
+            val voiceMatchThreshold by controller.voicePrintStore.threshold.collectAsState()
             val orbState by controller.orbState.collectAsState()
             val audioLevel by controller.audioLevel.collectAsState()
             val statusText by controller.statusText.collectAsState()
@@ -213,6 +208,14 @@ class MainActivity : FragmentActivity() {
             LaunchedEffect(isLocked) {
                 if (isLocked) {
                     promptUnlockApp()
+                }
+            }
+
+            val lockscreenAssist by lockscreenAssistActiveState
+            LaunchedEffect(orbState, lockscreenAssist) {
+                if (lockscreenAssist && orbState == OrbState.STANDBY) {
+                    lockscreenAssistActiveState.value = false
+                    applyLockscreenDisplay(false)
                 }
             }
 
@@ -341,6 +344,8 @@ class MainActivity : FragmentActivity() {
                                     onToggleVoiceMatch = { enabled ->
                                         controller.setVoiceMatchEnabled(enabled)
                                     },
+                                    voiceMatchThreshold = voiceMatchThreshold,
+                                    onChangeVoiceMatchThreshold = { controller.voicePrintStore.setThreshold(it) },
                                     onClearVoicePrint = { controller.clearVoicePrint() },
                                     onOpenAppInfo = { openAppInfo() },
                                     onOpenAccessibilitySettings = { openAccessibilitySettings() },
@@ -527,9 +532,6 @@ class MainActivity : FragmentActivity() {
                                     onPickFiles = {
                                         multiFilePickerLauncher.launch(arrayOf("*/*"))
                                     },
-                                    onImportGguf = {
-                                        ggufImportLauncher.launch("*/*")
-                                    },
                                     hasCameraPermission = { hasPermission(Manifest.permission.CAMERA) },
                                     onRequestCameraPermission = {
                                         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
@@ -548,6 +550,34 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShareIntent(intent)
+        handleLockscreenAssistIntent(intent)
+    }
+
+    private fun handleLockscreenAssistIntent(incoming: Intent?) {
+        if (incoming?.action == CailinConstants.ACTION_LOCKSCREEN_ASSIST) {
+            lockscreenAssistActiveState.value = true
+            applyLockscreenDisplay(true)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyLockscreenDisplay(enable: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(enable)
+            setTurnScreenOn(enable)
+        } else {
+            if (enable) {
+                window.addFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            } else {
+                window.clearFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
