@@ -1,5 +1,6 @@
 package com.cailin.assistant.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -16,11 +18,15 @@ import androidx.core.content.ContextCompat
 import com.cailin.assistant.MainActivity
 import com.cailin.assistant.R
 import com.cailin.assistant.data.CailinConstants
+import com.cailin.assistant.data.DiagnosticLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -41,15 +47,29 @@ class CailinForegroundService : Service() {
         acquireWakeLock()
 
         val initialNotification = buildNotification(taskActive = false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                CailinConstants.NOTIFICATION_ID,
-                initialNotification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(CailinConstants.NOTIFICATION_ID, initialNotification)
+        val startedFg = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    CailinConstants.NOTIFICATION_ID,
+                    initialNotification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(CailinConstants.NOTIFICATION_ID, initialNotification)
+            }
+            true
+        }.getOrElse { err ->
+            DiagnosticLogger.log("Service", "startForeground failed: ${err.message}")
+            false
         }
+
+        if (!startedFg) {
+            stopSelf()
+            return
+        }
+
+        _running.value = true
+        DiagnosticLogger.log("Service", "CailinForegroundService started")
 
         observerJob = scope.launch {
             controller.taskActive.collect { active ->
@@ -69,6 +89,8 @@ class CailinForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        _running.value = false
+        DiagnosticLogger.log("Service", "CailinForegroundService stopped")
         observerJob?.cancel()
         controller.shutdownWakeWord()
         releaseWakeLock()
@@ -104,7 +126,7 @@ class CailinForegroundService : Service() {
         )
 
         val builder = NotificationCompat.Builder(this, CailinConstants.NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.notification_title))
             .setContentText(
                 if (taskActive) {
@@ -155,13 +177,38 @@ class CailinForegroundService : Service() {
     }
 
     companion object {
-        fun start(context: Context) {
+        private val _running = MutableStateFlow(false)
+        val running: StateFlow<Boolean> = _running.asStateFlow()
+
+        fun isRunning(): Boolean = _running.value
+
+        fun start(context: Context): Boolean {
+            if (_running.value) {
+                return true
+            }
+            val hasMic = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasMic) {
+                DiagnosticLogger.log("Service", "Skip start: RECORD_AUDIO not granted")
+                return false
+            }
             val intent = Intent(context, CailinForegroundService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            return runCatching {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            }.getOrElse { err ->
+                DiagnosticLogger.log("Service", "startForegroundService blocked: ${err.message}")
+                false
+            }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, CailinForegroundService::class.java))
+            _running.value = false
+            runCatching {
+                context.stopService(Intent(context, CailinForegroundService::class.java))
+            }
         }
     }
 }

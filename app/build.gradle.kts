@@ -12,8 +12,8 @@ android {
         applicationId = "com.cailin.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "3.0.0"
+        versionCode = 5
+        versionName = "4.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -108,4 +108,7 @@ dependencies {
 
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

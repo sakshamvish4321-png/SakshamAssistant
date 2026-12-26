@@ -37,6 +37,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.cailin.assistant.data.CommandActionType
 import com.cailin.assistant.data.CustomCommand
 import com.cailin.assistant.data.DeletionScope
+import com.cailin.assistant.data.DiagnosticEvent
+import com.cailin.assistant.data.LlmRouterConfig
 import com.cailin.assistant.data.MemoryEntry
 import com.cailin.assistant.data.OrbColorMode
 import com.cailin.assistant.data.OrbStyle
@@ -44,9 +46,14 @@ import com.cailin.assistant.data.PersonalizationSettings
 import com.cailin.assistant.data.PersonalityPreset
 import com.cailin.assistant.data.SecuritySettings
 import com.cailin.assistant.data.ThemePreset
+import com.cailin.assistant.data.VoiceEnginePolicy
+import com.cailin.assistant.data.WakeListeningMode
+import com.cailin.assistant.data.WakeWordConfig
+import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
 import com.cailin.assistant.wake.VoiceMatchResult
+import com.cailin.assistant.wake.WakeEngineStatus
 
 private enum class SettingsPage {
     MAIN,
@@ -57,7 +64,9 @@ private enum class SettingsPage {
     PERSONALIZATION,
     SECURITY,
     PERMISSIONS,
-    MEMORIES
+    MEMORIES,
+    WAKE_WORDS,
+    CONTROL_CENTER
 }
 
 /**
@@ -130,13 +139,53 @@ fun SettingsScreen(
     onClearAllMemories: () -> Unit = {},
     onExportPlainJson: () -> Unit = {},
     onExportEncrypted: (String) -> Unit = {},
-    onDeleteData: (DeletionScope) -> Unit = {}
+    onDeleteData: (DeletionScope) -> Unit = {},
+    startInControlCenter: Boolean = false,
+    wakeWordConfig: WakeWordConfig = WakeWordConfig(),
+    wakeEngineStatus: WakeEngineStatus = WakeEngineStatus(),
+    orbState: OrbState = OrbState.STANDBY,
+    serviceRunning: Boolean = false,
+    startOnBoot: Boolean = true,
+    continuousListening: Boolean = true,
+    batteryUnrestricted: Boolean = false,
+    isOnline: Boolean = true,
+    routerConfig: LlmRouterConfig = LlmRouterConfig(),
+    voiceSpeed: Float = 1.0f,
+    voicePitch: Float = 1.04f,
+    sakuraEnabled: Boolean = true,
+    sakuraPerfMode: String = "high",
+    reducedMotion: Boolean = false,
+    diagnostics: List<DiagnosticEvent> = emptyList(),
+    onAddWakeWord: (String, String) -> Unit = { _, _ -> },
+    onEditWakeWord: (String, String) -> Unit = { _, _ -> },
+    onDeleteWakeWord: (String) -> Unit = {},
+    onToggleWakeEntry: (String) -> Unit = {},
+    onSetDefaultWake: (String) -> Unit = {},
+    onSetWakeSensitivity: (Float) -> Unit = {},
+    onSetWakeLanguage: (String) -> Unit = {},
+    onSetWakeListeningMode: (WakeListeningMode) -> Unit = {},
+    onToggleWakeSound: (Boolean) -> Unit = {},
+    onStartWakeTest: (List<String>, (String) -> Unit, (String) -> Unit, (String) -> Unit) -> Boolean = { _, _, _, _ -> false },
+    onStopWakeTest: () -> Unit = {},
+    onToggleService: (Boolean) -> Unit = {},
+    onToggleStartOnBoot: (Boolean) -> Unit = {},
+    onToggleContinuousListening: (Boolean) -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
+    onSelectVoiceEngine: (VoiceEnginePolicy) -> Unit = {},
+    onSetVoiceSpeed: (Float) -> Unit = {},
+    onSetVoicePitch: (Float) -> Unit = {},
+    onToggleSakura: (Boolean) -> Unit = {},
+    onSelectSakuraPerf: (String) -> Unit = {},
+    onToggleReducedMotion: (Boolean) -> Unit = {},
+    onClearDiagnostics: () -> Unit = {}
 ) {
     val palette = LocalCailinPalette.current
     val hairline = with(LocalDensity.current) { 1.toDp() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var page by remember { mutableStateOf(SettingsPage.MAIN) }
+    var page by remember(startInControlCenter) {
+        mutableStateOf(if (startInControlCenter) SettingsPage.CONTROL_CENTER else SettingsPage.MAIN)
+    }
     var phoneControlConnected by remember { mutableStateOf(isAccessibilityConnected()) }
     var phoneControlConfigured by remember { mutableStateOf(isAccessibilityConfigured()) }
 
@@ -269,6 +318,20 @@ fun SettingsScreen(
                             hairline = hairline,
                             onClick = { page = SettingsPage.SECURITY }
                         )
+                        // Row 9 - wake word manager
+                        SettingsRow(
+                            label = "wake word manager",
+                            value = "${wakeWordConfig.entries.count { it.enabled }} active",
+                            hairline = hairline,
+                            onClick = { page = SettingsPage.WAKE_WORDS }
+                        )
+                        // Row 10 - control center
+                        SettingsRow(
+                            label = "control center",
+                            value = if (serviceRunning) "running" else "standby",
+                            hairline = hairline,
+                            onClick = { page = SettingsPage.CONTROL_CENTER }
+                        )
                         Spacer(modifier = Modifier.height(24.dp))
                     }
                 }
@@ -389,6 +452,64 @@ fun SettingsScreen(
                         onRemoveMemory = onRemoveMemory,
                         onClearAllMemories = onClearAllMemories,
                         onBack = { page = SettingsPage.SECURITY }
+                    )
+                }
+
+                SettingsPage.WAKE_WORDS -> {
+                    WakeWordManagerScreen(
+                        wakeEnabled = wakeWordEnabled,
+                        hasMicPermission = hasMicPermission,
+                        config = wakeWordConfig,
+                        engineStatus = wakeEngineStatus,
+                        onToggleWakeEnabled = onToggleWakeWord,
+                        onRequestMicPermission = onRequestMicPermission,
+                        onAddWakeWord = onAddWakeWord,
+                        onEditWakeWord = onEditWakeWord,
+                        onDeleteWakeWord = onDeleteWakeWord,
+                        onToggleEntry = onToggleWakeEntry,
+                        onSetDefault = onSetDefaultWake,
+                        onSetSensitivity = onSetWakeSensitivity,
+                        onSetLanguage = onSetWakeLanguage,
+                        onSetListeningMode = onSetWakeListeningMode,
+                        onToggleActivationSound = onToggleWakeSound,
+                        onStartLiveTest = onStartWakeTest,
+                        onStopLiveTest = onStopWakeTest,
+                        onBack = { page = SettingsPage.MAIN }
+                    )
+                }
+
+                SettingsPage.CONTROL_CENTER -> {
+                    ControlCenterScreen(
+                        orbState = orbState,
+                        wakeStatus = wakeEngineStatus,
+                        hasMicPermission = hasMicPermission(),
+                        serviceRunning = serviceRunning,
+                        startOnBoot = startOnBoot,
+                        continuousListening = continuousListening,
+                        batteryUnrestricted = batteryUnrestricted,
+                        isOnline = isOnline,
+                        routerConfig = routerConfig,
+                        voiceSpeed = voiceSpeed,
+                        voicePitch = voicePitch,
+                        sakuraEnabled = sakuraEnabled,
+                        sakuraPerfMode = sakuraPerfMode,
+                        reducedMotion = reducedMotion,
+                        diagnostics = diagnostics,
+                        onRequestMicPermission = onRequestMicPermission,
+                        onToggleService = onToggleService,
+                        onToggleStartOnBoot = onToggleStartOnBoot,
+                        onToggleContinuousListening = onToggleContinuousListening,
+                        onOpenBatterySettings = onOpenBatterySettings,
+                        onSelectVoiceEngine = onSelectVoiceEngine,
+                        onSetVoiceSpeed = onSetVoiceSpeed,
+                        onSetVoicePitch = onSetVoicePitch,
+                        onToggleSakura = onToggleSakura,
+                        onSelectSakuraPerf = onSelectSakuraPerf,
+                        onToggleReducedMotion = onToggleReducedMotion,
+                        onOpenWakeWordSettings = { page = SettingsPage.WAKE_WORDS },
+                        onOpenPersonalization = { page = SettingsPage.PERSONALIZATION },
+                        onClearDiagnostics = onClearDiagnostics,
+                        onBack = { page = SettingsPage.MAIN }
                     )
                 }
             }

@@ -31,6 +31,27 @@ class CailinPreferences(context: Context) {
     private val _language = MutableStateFlow(prefs.getString(KEY_LANGUAGE, "auto") ?: "auto")
     val language: StateFlow<String> = _language.asStateFlow()
 
+    private val _startOnBoot = MutableStateFlow(prefs.getBoolean(KEY_START_ON_BOOT, true))
+    val startOnBoot: StateFlow<Boolean> = _startOnBoot.asStateFlow()
+
+    private val _continuousListening = MutableStateFlow(prefs.getBoolean(KEY_VOICE_CONV_MODE, true))
+    val continuousListening: StateFlow<Boolean> = _continuousListening.asStateFlow()
+
+    private val _voiceSpeed = MutableStateFlow(prefs.getFloat(KEY_VOICE_SPEED, 1.0f))
+    val voiceSpeed: StateFlow<Float> = _voiceSpeed.asStateFlow()
+
+    private val _voicePitch = MutableStateFlow(prefs.getFloat(KEY_VOICE_PITCH, 1.04f))
+    val voicePitch: StateFlow<Float> = _voicePitch.asStateFlow()
+
+    private val _sakuraEnabled = MutableStateFlow(prefs.getBoolean(KEY_SAKURA_ENABLED, true))
+    val sakuraEnabled: StateFlow<Boolean> = _sakuraEnabled.asStateFlow()
+
+    private val _sakuraPerformanceMode = MutableStateFlow(prefs.getString(KEY_SAKURA_PERF, "high") ?: "high")
+    val sakuraPerformanceMode: StateFlow<String> = _sakuraPerformanceMode.asStateFlow()
+
+    private val _reducedMotion = MutableStateFlow(prefs.getBoolean(KEY_REDUCED_MOTION, false))
+    val reducedMotion: StateFlow<Boolean> = _reducedMotion.asStateFlow()
+
     private fun readValidVoice(): String {
         val saved = prefs.getString(KEY_VOICE, CailinConstants.DEFAULT_VOICE)
         return CailinConstants.ALL_VOICES.firstOrNull {
@@ -84,9 +105,49 @@ class CailinPreferences(context: Context) {
         _batteryPromptShown.value = true
     }
 
-    fun isVoiceConversationMode(): Boolean = prefs.getBoolean(KEY_VOICE_CONV_MODE, true)
+    fun isVoiceConversationMode(): Boolean = _continuousListening.value
     fun setVoiceConversationMode(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VOICE_CONV_MODE, enabled).apply()
+        _continuousListening.value = enabled
+    }
+
+    fun isStartOnBootEnabled(): Boolean = _startOnBoot.value
+    fun setStartOnBootEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_START_ON_BOOT, enabled).apply()
+        _startOnBoot.value = enabled
+    }
+
+    fun getVoiceSpeed(): Float = _voiceSpeed.value
+    fun setVoiceSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.70f, 1.40f)
+        prefs.edit().putFloat(KEY_VOICE_SPEED, clamped).apply()
+        _voiceSpeed.value = clamped
+    }
+
+    fun getVoicePitch(): Float = _voicePitch.value
+    fun setVoicePitch(pitch: Float) {
+        val clamped = pitch.coerceIn(0.80f, 1.25f)
+        prefs.edit().putFloat(KEY_VOICE_PITCH, clamped).apply()
+        _voicePitch.value = clamped
+    }
+
+    fun isSakuraEnabled(): Boolean = _sakuraEnabled.value
+    fun setSakuraEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SAKURA_ENABLED, enabled).apply()
+        _sakuraEnabled.value = enabled
+    }
+
+    fun getSakuraPerformanceMode(): String = _sakuraPerformanceMode.value
+    fun setSakuraPerformanceMode(mode: String) {
+        val clean = mode.trim().lowercase().takeIf { it in setOf("high", "balanced", "low") } ?: "high"
+        prefs.edit().putString(KEY_SAKURA_PERF, clean).apply()
+        _sakuraPerformanceMode.value = clean
+    }
+
+    fun isReducedMotion(): Boolean = _reducedMotion.value
+    fun setReducedMotion(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_REDUCED_MOTION, enabled).apply()
+        _reducedMotion.value = enabled
     }
     fun getLocalContextSize(): Int = prefs.getInt(KEY_LOCAL_CTX, CailinConstants.DEFAULT_LOCAL_CONTEXT_SIZE)
     fun getLocalThreadCount(): Int = prefs.getInt(KEY_LOCAL_THREADS, CailinConstants.DEFAULT_LOCAL_THREADS)
@@ -113,5 +174,11 @@ class CailinPreferences(context: Context) {
         const val KEY_LOCAL_CTX = "local_context_size"
         const val KEY_LOCAL_THREADS = "local_thread_count"
         const val KEY_STT_LANG = "stt_language"
+        const val KEY_START_ON_BOOT = "start_on_boot"
+        const val KEY_VOICE_SPEED = "voice_speed"
+        const val KEY_VOICE_PITCH = "voice_pitch"
+        const val KEY_SAKURA_ENABLED = "sakura_enabled"
+        const val KEY_SAKURA_PERF = "sakura_perf_mode"
+        const val KEY_REDUCED_MOTION = "reduced_motion"
     }
 }

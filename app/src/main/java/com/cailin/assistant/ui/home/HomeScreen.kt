@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,8 @@ import com.cailin.assistant.data.OrbColorMode
 import com.cailin.assistant.data.OrbStyle
 import com.cailin.assistant.ui.orb.CailinOrb
 import com.cailin.assistant.ui.orb.OrbState
+import com.cailin.assistant.ui.orb.SakuraPerformanceMode
+import com.cailin.assistant.ui.orb.SakuraPetalOverlay
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
 
@@ -56,6 +60,10 @@ fun HomeScreen(
     orbStyle: OrbStyle = OrbStyle.CLASSIC,
     orbColorMode: OrbColorMode = OrbColorMode.MONOCHROME,
     orbSpeedScale: Float = 1.0f,
+    sakuraEnabled: Boolean = true,
+    sakuraPerfMode: SakuraPerformanceMode = SakuraPerformanceMode.HIGH,
+    reducedMotion: Boolean = false,
+    wakePulseTrigger: Long = 0L,
     privateMode: Boolean = false,
     dashboardEnabled: Boolean = false,
     greetingText: String = "",
@@ -65,6 +73,7 @@ fun HomeScreen(
     customCommands: List<CustomCommand> = emptyList(),
     onRunCommand: (CustomCommand) -> Unit = {},
     onTogglePrivateMode: () -> Unit = {},
+    onOpenControlCenter: () -> Unit = {},
     onOpenWorkspace: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOrbTap: () -> Unit,
@@ -78,16 +87,37 @@ fun HomeScreen(
     var debugState by remember { mutableStateOf<OrbState?>(null) }
     var debugAudio by remember { mutableFloatStateOf(0.35f) }
     var debugPulse by remember { mutableStateOf(true) }
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+    var orbCenterYPx by remember { mutableFloatStateOf(0f) }
+    var orbRadiusPx by remember { mutableFloatStateOf(0f) }
 
     val effectiveState = if (debugVisible && debugState != null) debugState!! else orbState
     val effectiveAudio = if (debugVisible && debugState != null) debugAudio else audioLevel
+    val centerYFrac = if (containerHeightPx > 1f && orbCenterYPx > 1f) {
+        (orbCenterYPx / containerHeightPx).coerceIn(0.25f, 0.75f)
+    } else {
+        0.5f
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.background)
             .systemBarsPadding()
+            .onGloballyPositioned { coords ->
+                containerHeightPx = coords.size.height.toFloat()
+            }
     ) {
+        SakuraPetalOverlay(
+            state = effectiveState,
+            audioLevel = effectiveAudio,
+            orbCenterYFraction = centerYFrac,
+            orbRadiusPx = orbRadiusPx,
+            enabled = sakuraEnabled,
+            performanceMode = sakuraPerfMode,
+            reducedMotion = reducedMotion,
+            wakePulseTrigger = wakePulseTrigger
+        )
         if (privateMode || (dashboardEnabled && greetingText.isNotBlank())) {
             Column(
                 modifier = Modifier
@@ -121,9 +151,19 @@ fun HomeScreen(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                text = "control",
+                style = CailinTextStyles.actionMono,
+                color = palette.secondary,
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onOpenControlCenter
+                )
+            )
             Text(
                 text = "workspace",
                 style = CailinTextStyles.actionMono,
@@ -164,6 +204,10 @@ fun HomeScreen(
                     .fillMaxWidth(0.78f)
                     .widthIn(max = 320.dp)
                     .aspectRatio(1f)
+                    .onGloballyPositioned { coords ->
+                        orbRadiusPx = coords.size.width * 0.42f
+                        orbCenterYPx = coords.positionInRoot().y + coords.size.height * 0.5f
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

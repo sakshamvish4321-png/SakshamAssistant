@@ -10,6 +10,7 @@ import com.cailin.assistant.ai.ChatTurnInput
 import com.cailin.assistant.ai.LlmReply
 import com.cailin.assistant.ai.MediaAttachmentPayload
 import com.cailin.assistant.ai.MultiLlmRouter
+import com.cailin.assistant.audio.ChimePlayer
 import com.cailin.assistant.audio.VoicePreviewPlayer
 import com.cailin.assistant.data.ApiKeyStore
 import com.cailin.assistant.data.CailinConstants
@@ -19,6 +20,7 @@ import com.cailin.assistant.data.CommandActionType
 import com.cailin.assistant.data.CustomCommand
 import com.cailin.assistant.data.DataBackupManager
 import com.cailin.assistant.data.DeletionScope
+import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.data.EncryptedVault
 import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.MemoryStore
@@ -26,6 +28,8 @@ import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
 import com.cailin.assistant.data.VoiceEnginePolicy
 import com.cailin.assistant.data.VoicePrintStore
+import com.cailin.assistant.data.WakeWordStore
+import com.cailin.assistant.wake.WakeEngineStatus
 import com.cailin.assistant.dev.DeveloperIntelligence
 import com.cailin.assistant.engine.NetworkMonitor
 import com.cailin.assistant.live.LiveVoiceSession
@@ -71,6 +75,7 @@ class CailinController private constructor(context: Context) {
     val securityStore = SecurityStore(encryptedVault)
     val memoryStore = MemoryStore(encryptedVault)
     val personalizationStore = PersonalizationStore(encryptedVault, preferences)
+    val wakeWordStore = WakeWordStore(encryptedVault)
     val llmProviderStore = LlmProviderStore(encryptedVault)
     val chatHistoryStore = ChatHistoryStore(encryptedVault, securityStore, memoryStore)
     val reminderStore = ReminderStore(appContext, encryptedVault)
@@ -137,6 +142,9 @@ class CailinController private constructor(context: Context) {
     private val _taskActive = MutableStateFlow(false)
     val taskActive: StateFlow<Boolean> = _taskActive.asStateFlow()
 
+    private val _wakePulseTrigger = MutableStateFlow(0L)
+    val wakePulseTrigger: StateFlow<Long> = _wakePulseTrigger.asStateFlow()
+
     private var errorJob: Job? = null
     private var transientErrorActive = false
     private var liveSessionActive = false
@@ -144,12 +152,22 @@ class CailinController private constructor(context: Context) {
 
     private val wakeWordEngine = WakeWordEngine(
         context = appContext,
-        wakePhrasesProvider = { personalizationStore.getEffectiveWakePhrases() }
-    ) { _, capturedPcm ->
+        wakePhrasesProvider = {
+            (wakeWordStore.getActivePhrases() + personalizationStore.current().customWakePhrases)
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+        },
+        sensitivityProvider = { wakeWordStore.current().sensitivity },
+        listeningModeProvider = { wakeWordStore.current().listeningMode }
+    ) { phrase, capturedPcm ->
         scope.launch {
-            handleWakeDetected(capturedPcm)
+            handleWakeDetected(phrase, capturedPcm)
         }
     }
+
+    val wakeStatus: StateFlow<WakeEngineStatus>
+        get() = wakeWordEngine.status
 
     init {
         agentEngine = AutonomousAgentEngine(scope, multiLlmRouter, toolDispatcher)
@@ -211,10 +229,19 @@ class CailinController private constructor(context: Context) {
                 ensureWakeWordState()
             }
         )
+        localVoiceSession.ttsEngine.setBaseVoiceSettings(
+            preferences.getVoiceSpeed(),
+            preferences.getVoicePitch()
+        )
         refreshStatusText()
     }
 
-    private fun handleWakeDetected(capturedPcm: ByteArray) {
+    private fun handleWakeDetected(phrase: String, capturedPcm: ByteArray) {
+        DiagnosticLogger.log("Wake", "Triggered by '$phrase'")
+        _wakePulseTrigger.value = System.currentTimeMillis()
+        if (wakeWordStore.current().playActivationSound) {
+            ChimePlayer.playConnectChime()
+        }
         val locked = unlockHelper.isDeviceLocked() || !unlockHelper.isScreenInteractive()
         if (locked && voicePrintStore.isVoiceMatchEnabled()) {
             val match = unlockHelper.verifyWakeUtterance(capturedPcm)
@@ -231,6 +258,37 @@ class CailinController private constructor(context: Context) {
             unlockHelper.verifyWakeUtterance(capturedPcm)
         }
         startLiveSession()
+    }
+
+    fun startWakeWordTest(
+        phrases: List<String>,
+        onHeard: (String) -> Unit,
+        onMatch: (String) -> Unit,
+        onError: (String) -> Unit
+    ): Boolean {
+        synchronized(micTransitionLock) {
+            if (liveSessionActive || localSessionActive) {
+                onError("stop active voice session first")
+                return false
+            }
+            return wakeWordEngine.startLiveTest(phrases, onHeard, onMatch, onError)
+        }
+    }
+
+    fun stopWakeWordTest() {
+        synchronized(micTransitionLock) {
+            wakeWordEngine.stop()
+        }
+        ensureWakeWordState()
+    }
+
+    fun updateVoiceSpeedAndPitch(speed: Float? = null, pitch: Float? = null) {
+        if (speed != null) preferences.setVoiceSpeed(speed)
+        if (pitch != null) preferences.setVoicePitch(pitch)
+        localVoiceSession.ttsEngine.setBaseVoiceSettings(
+            preferences.getVoiceSpeed(),
+            preferences.getVoicePitch()
+        )
     }
 
     fun hasMicPermission(): Boolean = ContextCompat.checkSelfPermission(

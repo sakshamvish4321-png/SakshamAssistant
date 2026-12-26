@@ -53,6 +53,12 @@ class OfflineTtsEngine(
     @Volatile
     private var cachedOfflineHiVoice: Voice? = null
 
+    @Volatile
+    private var basePitch: Float = 1.04f
+
+    @Volatile
+    private var baseSpeed: Float = 1.0f
+
     init {
         initEngine()
     }
@@ -72,8 +78,8 @@ class OfflineTtsEngine(
 
     private fun configureVoices() {
         val engine = tts ?: return
-        engine.setPitch(1.04f)
-        engine.setSpeechRate(1.0f)
+        engine.setPitch(basePitch)
+        engine.setSpeechRate(baseSpeed)
 
         val voices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
         val offlineVoices = voices.filter { !it.isNetworkConnectionRequired }
@@ -168,11 +174,23 @@ class OfflineTtsEngine(
         })
     }
 
+    fun setBaseVoiceSettings(speed: Float, pitch: Float) {
+        baseSpeed = speed.coerceIn(0.70f, 1.40f)
+        basePitch = pitch.coerceIn(0.80f, 1.25f)
+        val engine = tts ?: return
+        runCatching {
+            engine.setSpeechRate(baseSpeed)
+            engine.setPitch(basePitch)
+        }
+    }
+
     fun setEmotionProfile(emotion: DetectedEmotion) {
         val engine = tts ?: return
         runCatching {
-            engine.setPitch(emotion.ttsPitch)
-            engine.setSpeechRate(emotion.ttsRate)
+            val pitchDelta = emotion.ttsPitch - 1.04f
+            val rateDelta = emotion.ttsRate - 1.0f
+            engine.setPitch((basePitch + pitchDelta).coerceIn(0.75f, 1.35f))
+            engine.setSpeechRate((baseSpeed + rateDelta).coerceIn(0.65f, 1.45f))
         }
     }
 

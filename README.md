@@ -1,17 +1,12 @@
-# Cailin Voice Assistant (Android v3.0.0)
+# Cailin Voice Assistant (Android v4.0.0)
 
-Native Kotlin + Jetpack Compose Android AI assistant (`com.cailin.assistant`) combining Real-Time Voice, Offline `llama.cpp` Engine, Multi-LLM Intelligence, Multimodal Analysis, Autonomous Agent, Developer Studio, Internet Intelligence, Personalization, and Security & Privacy:
+Native Kotlin + Jetpack Compose Android AI assistant (`com.cailin.assistant`) featuring Always-Ready Voice Activation, Sakura Petal Orbit Holographic Orb, Assistant Control Center, Offline `llama.cpp` Engine, Multi-LLM Intelligence, Multimodal Analysis, Autonomous Agent, Developer Studio, Internet Intelligence, Personalization, and Security & Privacy:
 
-- **1. Advanced AI Intelligence:** Multi-LLM Router (`Gemini`, `OpenAI`, `Claude`, `Custom OpenAI-compatible`, `Local llama.cpp`), Smart Model Selection, Automatic Failover, Advanced Reasoning Mode, Long-Term Context & Rolling Summarization, Context-Aware Suggestions, and Preference Learning.
-- **2. Advanced Voice Intelligence:** Real-time Gemini Live 3.1 Flash voice (`Kore` + 7 voices), Offline Vosk STT + Android STT, Offline Female TTS, Emotion-Aware Speech, Acoustic VAD + Barge-in, Optional Speaker Verification, and Custom Wake Word (`"hey cailin"` + custom phrases).
-- **3. Autonomous AI Agent:** AI Task Planner, Multi-Step Execution with Live Progress, Smart Workflows, WorkManager Scheduled AI Tasks, Browser/Accessibility Automation, and User Approval before Sensitive Actions.
-- **4. Advanced Memory System:** Encrypted Short-Term & Long-Term Memory, Conversation Summarization, On-Device Semantic Vector Search, Editable User Profile, Local Knowledge Base, and JSON Import/Export.
-- **5. Multimodal Intelligence:** Image Recognition, Live CameraX Analysis, On-Device ML Kit OCR, Native `PdfRenderer` PDF Intelligence, Audio Understanding, Video Keyframe Summarization, and Multi-File Upload.
-- **6. Android System Integration:** App Launching, Accessibility Control, Permission-Based Notification Understanding, Battery/Device Status, Clipboard Assistance, WorkManager Reminders, Alarms/Timers, MediaStore File Search, and Share-to-Cailin Integration.
-- **7. Developer Intelligence:** AI Coding Assistant, Code Gen/Debug/Docs, Terminal Assistant, GitHub Repo & Tree Analysis, REST API Tester, and Error Log Analyzer.
-- **8. Internet Intelligence:** Real-Time Web Search with Citations, Website Content Analysis, Fact Verification, News RSS Intelligence, Open-Meteo Weather, and Smart Translation.
-- **9. Offline AI Engine:** Native `arm64-v8a` `llama.cpp` GGUF inference (`Qwen2.5-0.5B`, `SmolLM2-360M`, `Llama-3.2-1B`, or local `.gguf` import), Local Vector RAG, Offline Voice/TTS, and Automatic Online/Offline Switching.
-- **10 & 11. Personalization & Security:** Custom AI Personality, Themes & Dynamic Orb, Personalized Dashboard, AES-256-GCM EncryptedVault, Biometric App Lock, Private Conversation Mode, Data Export/Deletion, and Sensitive Action Gates.
+- **Sakura Circular Petal Orbit & Pooled Particle Engine:** Custom `SakuraPetalEngine` + `SakuraPetalOverlay` around the central 700-dot Fibonacci Orb (`IDLE` continuous orbit, `WAKE` circular energy pulse, `LISTENING` mic-reactive ring, `THINKING` spiral trails, `SPEAKING` multi-directional gravity + air-drag scatter synced to TTS/audio amplitude, and seamless post-speech orbit restoration, with High/Balanced/Low performance & Reduced Motion modes).
+- **Auto-Start After Reboot & Reliable Foreground Service:** `CailinBootReceiver` (`BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`), Start-on-Boot toggle, Android 13+ permission checks, graceful Android 14+ FGS fallback notification, duplicate service guard, and `DiagnosticLogger`.
+- **Multiple & Custom Wake Word Management:** Encrypted `WakeWordStore` (`"hey cailin"`, `"hi cailin"`, `"hello cailin"` + custom phrases), add/edit/delete/toggle/default cards, sensitivity slider, language selection, `always-on`/`low-power`/`tap-only` listening modes, and real live mic Vosk tester.
+- **Assistant Control Center & Voice Tuning:** Dedicated Control Center with live assistant/wake/mic/service/network/model telemetry, battery optimization guidance, adjustable voice speed & pitch, Sakura & reduced-motion controls, and live diagnostic logs.
+- **All v1.x–v3.0.0 Capabilities Preserved:** Multi-LLM Router, Offline `llama.cpp` + Vosk/TTS, Autonomous Agent & WorkManager Scheduler, Semantic Vector Memory, Multimodal CameraX/PDF/OCR/Audio/Video, Android System Integration, Developer Studio, Internet Intelligence, Personalization, and AES-256 Security & Privacy.
 
 ## How to Build the APK
 

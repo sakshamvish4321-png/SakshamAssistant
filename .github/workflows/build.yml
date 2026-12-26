@@ -42,6 +42,9 @@ jobs:
           fi
           echo "OK: No hardcoded API keys found in source."
 
+      - name: Run JVM Unit Tests
+        run: gradle :app:testDebugUnitTest --stacktrace --no-daemon
+
       - name: Assemble Debug APK
         run: gradle :app:assembleDebug --stacktrace --no-daemon
 

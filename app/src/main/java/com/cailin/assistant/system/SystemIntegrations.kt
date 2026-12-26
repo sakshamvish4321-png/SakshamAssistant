@@ -122,7 +122,7 @@ class ReminderWorker(
             )
         }
         val notif = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Cailin Reminder")
             .setContentText(title)
             .setAutoCancel(true)

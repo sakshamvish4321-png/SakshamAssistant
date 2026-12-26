@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.toArgb
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.data.ThemePreset
 import com.cailin.assistant.live.GeminiLiveClient
 import com.cailin.assistant.multimodal.ProcessedAttachment
@@ -38,6 +39,7 @@ import com.cailin.assistant.service.CailinController
 import com.cailin.assistant.service.CailinForegroundService
 import com.cailin.assistant.service.CailinNotificationListener
 import com.cailin.assistant.ui.home.HomeScreen
+import com.cailin.assistant.ui.orb.SakuraPerformanceMode
 import com.cailin.assistant.ui.security.BiometricLockOverlay
 import com.cailin.assistant.ui.settings.PermissionStatusItem
 import com.cailin.assistant.ui.settings.SettingsScreen
@@ -161,8 +163,23 @@ class MainActivity : FragmentActivity() {
             val security by controller.securityStore.settings.collectAsState()
             val memories by controller.memoryStore.memories.collectAsState()
             val sessionsToday by controller.securityStore.sessionsToday.collectAsState()
+            val wakeWordConfig by controller.wakeWordStore.config.collectAsState()
+            val wakeStatus by controller.wakeStatus.collectAsState()
+            val wakePulseTrigger by controller.wakePulseTrigger.collectAsState()
+            val startOnBoot by controller.preferences.startOnBoot.collectAsState()
+            val continuousListening by controller.preferences.continuousListening.collectAsState()
+            val voiceSpeed by controller.preferences.voiceSpeed.collectAsState()
+            val voicePitch by controller.preferences.voicePitch.collectAsState()
+            val sakuraEnabled by controller.preferences.sakuraEnabled.collectAsState()
+            val sakuraPerfMode by controller.preferences.sakuraPerformanceMode.collectAsState()
+            val reducedMotion by controller.preferences.reducedMotion.collectAsState()
+            val serviceRunning by CailinForegroundService.running.collectAsState()
+            val isOnline by controller.networkMonitor.isOnline.collectAsState()
+            val routerConfig by controller.llmProviderStore.config.collectAsState()
+            val diagnostics by DiagnosticLogger.events.collectAsState()
 
             var screen by remember { mutableStateOf(AppScreen.HOME) }
+            var openControlCenterDirect by remember { mutableStateOf(false) }
             val needsBatteryPrompt = !batteryPromptShown && !isIgnoringBatteryOptimizations()
             val isLocked by isAppLockedState
             val lockError by lockErrorState
@@ -228,6 +245,10 @@ class MainActivity : FragmentActivity() {
                                     orbStyle = personalization.orbStyle,
                                     orbColorMode = personalization.orbColorMode,
                                     orbSpeedScale = personalization.orbSpeedScale,
+                                    sakuraEnabled = sakuraEnabled,
+                                    sakuraPerfMode = SakuraPerformanceMode.fromLabel(sakuraPerfMode),
+                                    reducedMotion = reducedMotion,
+                                    wakePulseTrigger = wakePulseTrigger,
                                     privateMode = security.privateMode,
                                     dashboardEnabled = personalization.dashboardEnabled,
                                     greetingText = if (personalization.greetingsEnabled) {
@@ -243,8 +264,15 @@ class MainActivity : FragmentActivity() {
                                     onTogglePrivateMode = {
                                         controller.securityStore.setPrivateMode(!security.privateMode)
                                     },
+                                    onOpenControlCenter = {
+                                        openControlCenterDirect = true
+                                        screen = AppScreen.SETTINGS
+                                    },
                                     onOpenWorkspace = { screen = AppScreen.WORKSPACE },
-                                    onOpenSettings = { screen = AppScreen.SETTINGS },
+                                    onOpenSettings = {
+                                        openControlCenterDirect = false
+                                        screen = AppScreen.SETTINGS
+                                    },
                                     onOrbTap = {
                                         if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
                                             requestInitialPermissionsIfNeeded()
@@ -278,7 +306,10 @@ class MainActivity : FragmentActivity() {
                                     isAccessibilityConfigured = {
                                         CailinAccessibilityService.isConfiguredInSettings(this@MainActivity)
                                     },
-                                    onBack = { screen = AppScreen.HOME },
+                                    onBack = {
+                                        openControlCenterDirect = false
+                                        screen = AppScreen.HOME
+                                    },
                                     onSaveApiKey = { controller.saveApiKey(it) },
                                     onClearApiKey = { controller.clearApiKey() },
                                     onTestApiKey = { key -> GeminiLiveClient.testConnection(key) },
@@ -416,7 +447,71 @@ class MainActivity : FragmentActivity() {
                                         } else {
                                             controller.deleteLocalData(scope)
                                         }
-                                    }
+                                    },
+                                    startInControlCenter = openControlCenterDirect,
+                                    wakeWordConfig = wakeWordConfig,
+                                    wakeEngineStatus = wakeStatus,
+                                    orbState = orbState,
+                                    serviceRunning = serviceRunning,
+                                    startOnBoot = startOnBoot,
+                                    continuousListening = continuousListening,
+                                    batteryUnrestricted = isIgnoringBatteryOptimizations(),
+                                    isOnline = isOnline,
+                                    routerConfig = routerConfig,
+                                    voiceSpeed = voiceSpeed,
+                                    voicePitch = voicePitch,
+                                    sakuraEnabled = sakuraEnabled,
+                                    sakuraPerfMode = sakuraPerfMode,
+                                    reducedMotion = reducedMotion,
+                                    diagnostics = diagnostics,
+                                    onAddWakeWord = { phrase, lang ->
+                                        controller.wakeWordStore.addEntry(phrase, lang)
+                                        controller.restartWakeWordEngine()
+                                    },
+                                    onEditWakeWord = { id, phrase ->
+                                        controller.wakeWordStore.editEntry(id, phrase)
+                                        controller.restartWakeWordEngine()
+                                    },
+                                    onDeleteWakeWord = { id ->
+                                        controller.wakeWordStore.deleteEntry(id)
+                                        controller.restartWakeWordEngine()
+                                    },
+                                    onToggleWakeEntry = { id ->
+                                        controller.wakeWordStore.toggleEntry(id)
+                                        controller.restartWakeWordEngine()
+                                    },
+                                    onSetDefaultWake = { id ->
+                                        controller.wakeWordStore.setDefault(id)
+                                        controller.restartWakeWordEngine()
+                                    },
+                                    onSetWakeSensitivity = { controller.wakeWordStore.setSensitivity(it) },
+                                    onSetWakeLanguage = { controller.wakeWordStore.setLanguage(it) },
+                                    onSetWakeListeningMode = { mode ->
+                                        controller.wakeWordStore.setListeningMode(mode)
+                                        controller.restartWakeWordEngine()
+                                    },
+                                    onToggleWakeSound = { controller.wakeWordStore.setPlayActivationSound(it) },
+                                    onStartWakeTest = { phrases, onHeard, onMatch, onErr ->
+                                        controller.startWakeWordTest(phrases, onHeard, onMatch, onErr)
+                                    },
+                                    onStopWakeTest = { controller.stopWakeWordTest() },
+                                    onToggleService = { enable ->
+                                        if (enable && hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                                            CailinForegroundService.start(this@MainActivity)
+                                        } else if (!enable) {
+                                            CailinForegroundService.stop(this@MainActivity)
+                                        }
+                                    },
+                                    onToggleStartOnBoot = { controller.preferences.setStartOnBootEnabled(it) },
+                                    onToggleContinuousListening = { controller.preferences.setVoiceConversationMode(it) },
+                                    onOpenBatterySettings = { openBatteryOptimizationSettings() },
+                                    onSelectVoiceEngine = { controller.llmProviderStore.setVoiceEnginePolicy(it) },
+                                    onSetVoiceSpeed = { controller.updateVoiceSpeedAndPitch(speed = it) },
+                                    onSetVoicePitch = { controller.updateVoiceSpeedAndPitch(pitch = it) },
+                                    onToggleSakura = { controller.preferences.setSakuraEnabled(it) },
+                                    onSelectSakuraPerf = { controller.preferences.setSakuraPerformanceMode(it) },
+                                    onToggleReducedMotion = { controller.preferences.setReducedMotion(it) },
+                                    onClearDiagnostics = { DiagnosticLogger.clear() }
                                 )
                             }
 
