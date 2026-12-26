@@ -163,7 +163,7 @@ class WakeWordEngine(
                 val chunkBytes = if (mode == WakeListeningMode.LOW_POWER) 2560 else 1024
                 val buffer = ByteArray(chunkBytes)
                 var consecutiveErrors = 0
-                var activeRecord = record
+                var activeRecord: AudioRecord = record
                 var lastPartialCandidate = ""
                 var partialHits = 0
 
@@ -179,8 +179,9 @@ class WakeWordEngine(
                             runCatching { Thread.sleep(250) }
                             val reopened = openMicWithFallback(minBuf)
                             if (reopened != null) {
-                                runCatching { activeRecord.stop() }
-                                runCatching { activeRecord.release() }
+                                val prev = activeRecord
+                                runCatching { prev.stop() }
+                                runCatching { prev.release() }
                                 activeRecord = reopened
                                 audioRecord = reopened
                                 enableNoiseSuppressor(reopened.audioSessionId)

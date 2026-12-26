@@ -103,6 +103,10 @@ class LlmProviderStore(private val vault: EncryptedVault) {
         }
     }
 
+    fun getOpenAiKey(): String = vault.getString(KEY_OPENAI_API, "")
+    fun getAnthropicKey(): String = vault.getString(KEY_ANTHROPIC_API, "")
+    fun getCustomKey(): String = vault.getString(KEY_CUSTOM_API, "")
+
     fun setGitHubToken(token: String) = vault.putString(KEY_GITHUB_TOKEN, token.trim())
     fun getGitHubToken(): String = vault.getString(KEY_GITHUB_TOKEN, "")
 
