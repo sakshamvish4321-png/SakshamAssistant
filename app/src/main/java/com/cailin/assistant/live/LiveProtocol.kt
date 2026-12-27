@@ -77,15 +77,20 @@ object LiveProtocol {
 
     fun buildAudioChunk(pcmBytes: ByteArray): String {
         val encoded = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
-        val audio = JsonObject().apply {
-            addProperty("mimeType", "audio/pcm;rate=${CailinConstants.MIC_SAMPLE_RATE}")
-            addProperty("data", encoded)
-        }
-        return JsonObject().apply {
-            add("realtimeInput", JsonObject().apply {
-                add("audio", audio)
-            })
-        }.toString()
+        return buildAudioChunkFromBase64(encoded)
+    }
+
+    /**
+     * Zero-JsonObject allocation fast path for 20 ms streaming PCM chunks (50 Hz).
+     */
+    fun buildAudioChunkFromBase64(encodedBase64: String): String {
+        val prefix = "{\"realtimeInput\":{\"audio\":{\"mimeType\":\"audio/pcm;rate=${CailinConstants.MIC_SAMPLE_RATE}\",\"data\":\""
+        val suffix = "\"}}}"
+        return StringBuilder(prefix.length + encodedBase64.length + suffix.length)
+            .append(prefix)
+            .append(encodedBase64)
+            .append(suffix)
+            .toString()
     }
 
     fun buildUserTextTurn(text: String): String {

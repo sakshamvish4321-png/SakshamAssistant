@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 private class AudioChunk(val generation: Int, val pcm: ByteArray)
@@ -27,6 +28,7 @@ class PcmPlayer(
     private val running = AtomicBoolean(false)
     private val lastPlaybackMs = AtomicLong(0L)
     private val speaking = AtomicBoolean(false)
+    private var lastReportedLevel = -1f
 
     private var track: AudioTrack? = null
     private var worker: Thread? = null
@@ -80,7 +82,11 @@ class PcmPlayer(
                     onSpeakingChanged(true)
                 }
                 lastPlaybackMs.set(System.currentTimeMillis())
-                onAudioLevel(computeLevel(chunk.pcm))
+                val level = computeLevel(chunk.pcm)
+                if (abs(level - lastReportedLevel) >= 0.015f || (level == 0f && lastReportedLevel != 0f)) {
+                    lastReportedLevel = level
+                    onAudioLevel(level)
+                }
 
                 val activeTrack = track ?: continue
                 if (chunk.generation == generation.get()) {

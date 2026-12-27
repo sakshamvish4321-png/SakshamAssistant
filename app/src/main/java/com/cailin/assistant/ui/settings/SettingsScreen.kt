@@ -185,7 +185,7 @@ fun SettingsScreen(
     onRequestCalendarPermission: () -> Unit = {},
     onSelectDuringCallVoicePolicy: (DuringCallVoicePolicy) -> Unit = {},
     onOpenCallScreen: () -> Unit = {},
-    installedVersionInfo: InstalledVersionInfo = InstalledVersionInfo("com.cailin.assistant", "5.1.0", 8L, emptyList()),
+    installedVersionInfo: InstalledVersionInfo = InstalledVersionInfo("com.cailin.assistant", "5.2.0", 9L, emptyList()),
     updateSettings: UpdateSettings = UpdateSettings(),
     latestManifest: UpdateManifest? = null,
     updateAvailable: Boolean = false,

@@ -6,6 +6,7 @@ import com.cailin.assistant.data.ApiKeyStore
 import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.LlmProviderType
 import com.cailin.assistant.data.LlmRouterConfig
+import com.cailin.assistant.engine.CailinHttpClients
 import com.cailin.assistant.engine.NetworkMonitor
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -13,10 +14,8 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.TimeUnit
 
 data class ChatTurnInput(
     val role: String,
@@ -48,11 +47,8 @@ class MultiLlmRouter(
     private val providerStore: LlmProviderStore,
     private val networkMonitor: NetworkMonitor
 ) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(45, TimeUnit.SECONDS)
-        .build()
+    private val http
+        get() = CailinHttpClients.llmRest
 
     suspend fun generate(
         prompt: String,

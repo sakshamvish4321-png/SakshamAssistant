@@ -2,13 +2,16 @@ package com.cailin.assistant.wake
 
 import android.content.Context
 import android.content.res.AssetManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.vosk.Model
 import java.io.File
 import java.io.IOException
 
 /**
  * Unpacks assets/model-en-us into internal filesDir once (guarded by .unpacked_v1)
- * and loads the offline Vosk Model.
+ * and loads/pre-warms the offline Vosk Model asynchronously without blocking UI startup.
  */
 object VoskModelLoader {
 
@@ -18,6 +21,14 @@ object VoskModelLoader {
 
     @Volatile
     private var cachedModel: Model? = null
+
+    fun preloadAsync(context: Context, scope: CoroutineScope) {
+        if (cachedModel != null) return
+        val appContext = context.applicationContext
+        scope.launch(Dispatchers.IO) {
+            load(appContext)
+        }
+    }
 
     fun isReady(context: Context): Boolean {
         if (cachedModel != null) return true

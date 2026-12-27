@@ -196,10 +196,10 @@ class ChatHistoryStore(
     }
 
     private fun vectorize(text: String): Map<String, Float> {
-        val clean = text.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").trim()
+        val clean = text.lowercase().replace(TOKEN_CLEAN_REGEX, " ").trim()
         if (clean.isEmpty()) return emptyMap()
         val map = HashMap<String, Float>()
-        val words = clean.split(Regex("\\s+")).filter { it.length >= 2 }
+        val words = clean.split(TOKEN_WS_REGEX).filter { it.length >= 2 }
         for (w in words) {
             map[w] = (map[w] ?: 0f) + 1.5f
             if (w.length >= 3) {
@@ -249,5 +249,7 @@ class ChatHistoryStore(
         const val KEY_PROFILE = "adv_user_profile"
         const val KEY_KB_DOCS = "adv_knowledge_docs"
         const val MAX_SHORT_TERM_MESSAGES = 40
+        val TOKEN_CLEAN_REGEX = Regex("[^a-z0-9\\s]")
+        val TOKEN_WS_REGEX = Regex("\\s+")
     }
 }

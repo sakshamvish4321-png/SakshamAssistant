@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.StatFs
 import com.cailin.assistant.data.DiagnosticLogger
+import com.cailin.assistant.engine.CailinHttpClients
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -13,11 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -36,10 +35,8 @@ class ApkDownloadManager(
     private val _state = MutableStateFlow(UpdateDownloadState())
     val state: StateFlow<UpdateDownloadState> = _state.asStateFlow()
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val client
+        get() = CailinHttpClients.otaDownload
 
     private var downloadJob: Job? = null
     private val pauseRequested = AtomicBoolean(false)

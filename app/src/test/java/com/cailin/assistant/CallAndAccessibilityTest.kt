@@ -11,8 +11,11 @@ import com.cailin.assistant.call.CallPhase
 import com.cailin.assistant.call.CallVoiceActionType
 import com.cailin.assistant.call.CallVoiceCommandParser
 import com.cailin.assistant.data.ThemePreset
+import com.cailin.assistant.engine.CailinHttpClients
+import com.cailin.assistant.live.LiveProtocol
 import com.cailin.assistant.service.AccessibilityServiceStatus
 import com.cailin.assistant.service.AssistantControlState
+import com.cailin.assistant.tools.ToolSchemas
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -190,5 +193,14 @@ class CallAndAccessibilityTest {
 
         assertTrue(engine.retryFailedTask(openTask.id))
         assertEquals(AssistantTaskStatus.COMPLETED, waitForTaskStatus(engine, openTask.id, AssistantTaskStatus.COMPLETED))
+    }
+
+    @Test
+    fun fastPathProtocolToolCacheAndHttpPoolWorkCorrectly() {
+        val json = LiveProtocol.buildAudioChunkFromBase64("AAAA")
+        assertTrue(json.contains("\"mimeType\":\"audio/pcm;rate=16000\""))
+        assertTrue(json.contains("\"data\":\"AAAA\""))
+        assertTrue(ToolSchemas.buildToolsArray() === ToolSchemas.buildToolsArray())
+        assertTrue(CailinHttpClients.llmRest.connectionPool === CailinHttpClients.webClient.connectionPool)
     }
 }

@@ -31,6 +31,19 @@ data class ParsedCallVoiceCommand(
 
 object CallVoiceCommandParser {
 
+    private val REMINDER_PREFIX_REGEX =
+        Regex("(?i)^(create a reminder( to| for)?|create reminder( to| for)?|set a reminder( to| for)?|remind me( to)?|reminder lagao)")
+    private val NOTE_PREFIX_REGEX =
+        Regex("(?i)^(take a note|create a note|create note|save note|note likho|नोट लिखो)")
+    private val CALC_PREFIX_REGEX =
+        Regex("(?i)^(calculate|what is|hisab karo)")
+    private val ENGLISH_CALL_REGEX =
+        Regex("(?i)^(?:please\\s+)?(?:make a call to|call|dial|ring|phone)\\s+(.+)$")
+    private val FILLER_WORDS_REGEX =
+        Regex("(?i)\\b(please|karo|lagao|ko)\\b")
+    private val HINGLISH_CALL_REGEX =
+        Regex("(?i)^(.+?)\\s+(?:ko|को)\\s+(?:call|phone|कॉल|फोन)\\s+(?:karo|lagao|करो|लगाओ)$")
+
     /**
      * Strips optional wake prefixes ("hey cailin", "ok cailin", "cailin", Hindi "हे केलिन")
      * and parses the command cleanly across English, Hindi (Devanagari/transliterated), and Hinglish.
@@ -183,7 +196,7 @@ object CallVoiceCommandParser {
             lower.contains("याद दिलाना")
         ) {
             val payload = cleaned
-                .replace(Regex("(?i)^(create a reminder( to| for)?|create reminder( to| for)?|set a reminder( to| for)?|remind me( to)?|reminder lagao)"), "")
+                .replace(REMINDER_PREFIX_REGEX, "")
                 .trim()
             return ParsedCallVoiceCommand(
                 action = CallVoiceActionType.CREATE_REMINDER,
@@ -200,7 +213,7 @@ object CallVoiceCommandParser {
             lower.startsWith("नोट लिखो")
         ) {
             val payload = cleaned
-                .replace(Regex("(?i)^(take a note|create a note|create note|save note|note likho|नोट लिखो)"), "")
+                .replace(NOTE_PREFIX_REGEX, "")
                 .trim()
             return ParsedCallVoiceCommand(
                 action = CallVoiceActionType.CREATE_NOTE,
@@ -219,7 +232,7 @@ object CallVoiceCommandParser {
         // 12. Quick calculation
         if (lower.startsWith("calculate ") || lower.startsWith("what is ") || lower.contains("hisab")) {
             val expr = cleaned
-                .replace(Regex("(?i)^(calculate|what is|hisab karo)"), "")
+                .replace(CALC_PREFIX_REGEX, "")
                 .trim()
             if (expr.any { it.isDigit() }) {
                 return ParsedCallVoiceCommand(
@@ -249,22 +262,13 @@ object CallVoiceCommandParser {
 
     private fun extractCallContactTarget(cleaned: String): String? {
         val lower = cleaned.lowercase()
-        // English: "call <name>", "dial <name>", "ring <name>", "make a call to <name>"
-        val englishPatterns = listOf(
-            Regex("(?i)^(?:please\\s+)?(?:make a call to|call|dial|ring|phone)\\s+(.+)$")
-        )
-        for (regex in englishPatterns) {
-            val m = regex.find(cleaned)
-            if (m != null) {
-                val target = m.groupValues[1]
-                    .replace(Regex("(?i)\\b(please|karo|lagao|ko)\\b"), "")
-                    .trim()
-                if (target.isNotBlank() && !isGenericCallWord(target)) return target
-            }
+        ENGLISH_CALL_REGEX.find(cleaned)?.let { m ->
+            val target = m.groupValues[1]
+                .replace(FILLER_WORDS_REGEX, "")
+                .trim()
+            if (target.isNotBlank() && !isGenericCallWord(target)) return target
         }
-        // Hinglish: "<name> ko call karo", "<name> ko phone lagao", "<name> को कॉल करो"
-        val hinglishRegex = Regex("(?i)^(.+?)\\s+(?:ko|को)\\s+(?:call|phone|कॉल|फोन)\\s+(?:karo|lagao|करो|लगाओ)$")
-        hinglishRegex.find(cleaned)?.let { m ->
+        HINGLISH_CALL_REGEX.find(cleaned)?.let { m ->
             val target = m.groupValues[1].trim()
             if (target.isNotBlank() && !isGenericCallWord(target)) return target
         }

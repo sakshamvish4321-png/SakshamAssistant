@@ -59,9 +59,11 @@ import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.voice.EmotionAnalyzer
 import com.cailin.assistant.wake.VoiceMatchResult
 import com.cailin.assistant.wake.VoiceMatcher
+import com.cailin.assistant.wake.VoskModelLoader
 import com.cailin.assistant.wake.WakeWordEngine
 import com.cailin.assistant.web.WebIntelligenceClient
 import com.google.gson.JsonObject
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,14 +101,16 @@ class CailinController private constructor(context: Context) {
     val callStateManager = CallStateManager.get(appContext)
     val accessibilityStateManager = AccessibilityStateManager.get(appContext)
     val otaUpdateCoordinator = OtaUpdateCoordinator(appContext, scope, encryptedVault)
-    val migrationOutcome: MigrationOutcome = DataMigrationManager.runMigrationsIfNeeded(
-        context = appContext,
-        preferences = preferences,
-        memoryStore = memoryStore,
-        wakeWordStore = wakeWordStore,
-        callNotesStore = callNotesStore,
-        updateStore = otaUpdateCoordinator.store
+    @Volatile
+    var migrationOutcome: MigrationOutcome = MigrationOutcome(
+        previousSchemaVersion = 0,
+        currentSchemaVersion = DataMigrationManager.CURRENT_SCHEMA_VERSION,
+        upgradedAppFromCode = 0L,
+        upgradedAppToCode = 0L,
+        migratedSuccessfully = true,
+        note = "Checking schema..."
     )
+        private set
     val networkMonitor = NetworkMonitor(appContext)
     val multiLlmRouter = MultiLlmRouter(
         apiKeyStore = apiKeyStore,
@@ -212,7 +216,9 @@ class CailinController private constructor(context: Context) {
                 refreshStatusText()
             },
             onAudioLevel = { level ->
-                _audioLevel.value = level
+                if (level == 0f && _audioLevel.value != 0f || abs(level - _audioLevel.value) >= 0.018f) {
+                    _audioLevel.value = level
+                }
             },
             onTransientError = { message ->
                 showTransientError(message)
@@ -247,7 +253,19 @@ class CailinController private constructor(context: Context) {
                 ensureWakeWordState()
             }
         }
-        otaUpdateCoordinator.checkOnLaunchIfDue()
+        // Pre-warm offline Vosk model, non-destructive migration, and throttled OTA check off the UI thread.
+        VoskModelLoader.preloadAsync(appContext, scope)
+        scope.launch(Dispatchers.IO) {
+            migrationOutcome = DataMigrationManager.runMigrationsIfNeeded(
+                context = appContext,
+                preferences = preferences,
+                memoryStore = memoryStore,
+                wakeWordStore = wakeWordStore,
+                callNotesStore = callNotesStore,
+                updateStore = otaUpdateCoordinator.store
+            )
+            otaUpdateCoordinator.checkOnLaunchIfDue()
+        }
         refreshStatusText()
     }
 

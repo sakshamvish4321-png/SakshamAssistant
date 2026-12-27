@@ -2,15 +2,14 @@ package com.cailin.assistant.web
 
 import android.net.Uri
 import com.cailin.assistant.ai.MultiLlmRouter
+import com.cailin.assistant.engine.CailinHttpClients
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.StringReader
-import java.util.concurrent.TimeUnit
 
 data class WebSearchHit(
     val title: String,
@@ -37,11 +36,8 @@ data class WeatherReport(
 class WebIntelligenceClient(
     private val router: MultiLlmRouter
 ) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val http
+        get() = CailinHttpClients.webClient
 
     suspend fun searchWeb(query: String, limit: Int = 5): List<WebSearchHit> = withContext(Dispatchers.IO) {
         val clean = query.trim()

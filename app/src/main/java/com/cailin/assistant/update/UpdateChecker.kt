@@ -1,12 +1,11 @@
 package com.cailin.assistant.update
 
+import com.cailin.assistant.engine.CailinHttpClients
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.util.concurrent.TimeUnit
 
 data class UpdateCheckOutcome(
     val ok: Boolean,
@@ -26,10 +25,8 @@ object UpdateChecker {
     const val DEFAULT_GITHUB_RELEASES_API =
         "https://api.github.com/repos/sakshamvish4321-png/SakshamAssistant/releases/latest"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val client
+        get() = CailinHttpClients.otaCheck
 
     private val gson = Gson()
 

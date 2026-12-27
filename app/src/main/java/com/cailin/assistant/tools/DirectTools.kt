@@ -71,6 +71,37 @@ class DirectTools(
     private val confirmedNumbers = ConcurrentHashMap.newKeySet<String>()
     private val confirmedSmsTargets = ConcurrentHashMap.newKeySet<String>()
 
+    private data class CachedLauncherApp(
+        val label: String,
+        val packageName: String
+    )
+
+    @Volatile
+    private var cachedApps: List<CachedLauncherApp> = emptyList()
+
+    @Volatile
+    private var cachedAppsAtMs: Long = 0L
+
+    private fun getLauncherApps(): List<CachedLauncherApp> {
+        val now = System.currentTimeMillis()
+        val existing = cachedApps
+        if (existing.isNotEmpty() && now - cachedAppsAtMs < 30_000L) {
+            return existing
+        }
+        val pm = context.packageManager
+        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val loaded = pm.queryIntentActivities(launchIntent, 0)
+            .mapNotNull { info ->
+                val pkg = info.activityInfo.packageName
+                val label = info.loadLabel(pm).toString().trim()
+                if (label.isEmpty()) null else CachedLauncherApp(label, pkg)
+            }
+            .distinctBy { "${it.packageName}:${it.label.lowercase()}" }
+        cachedApps = loaded
+        cachedAppsAtMs = now
+        return loaded
+    }
+
     fun openApp(appName: String): JsonObject {
         val clean = appName.trim()
         if (clean.isEmpty()) return err("invalid_app", "Provide an app name.")
@@ -78,50 +109,37 @@ class DirectTools(
             return err("blocked_app", "Tell the user to open banking/payment/auth apps themselves.")
         }
 
-        val pm = context.packageManager
-        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val candidates = pm.queryIntentActivities(launchIntent, 0)
-        val match = candidates.firstOrNull { info ->
-            val label = info.loadLabel(pm).toString()
-            label.equals(clean, ignoreCase = true)
-        } ?: candidates.firstOrNull { info ->
-            val label = info.loadLabel(pm).toString()
-            label.contains(clean, ignoreCase = true)
-        } ?: return err("app_not_found", "Could not find an installed app matching '$clean'.")
+        val candidates = getLauncherApps()
+        val match = candidates.firstOrNull { it.label.equals(clean, ignoreCase = true) }
+            ?: candidates.firstOrNull { it.label.contains(clean, ignoreCase = true) }
+            ?: return err("app_not_found", "Could not find an installed app matching '$clean'.")
 
-        val pkg = match.activityInfo.packageName
+        val pkg = match.packageName
         if (BlockedApps.isBlockedPackage(pkg)) {
             return err("blocked_app", "Tell the user to open banking/payment/auth apps themselves.")
         }
 
-        val intent = pm.getLaunchIntentForPackage(pkg)?.apply {
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         } ?: return err("app_not_found", "No launch activity for '$clean'.")
 
         return runCatching {
             context.startActivity(intent)
-            ok("opened ${match.loadLabel(pm)}")
+            ok("opened ${match.label}")
         }.getOrElse { err("open_failed", "Could not launch '$clean'.") }
     }
 
     fun listApps(query: String): JsonObject {
-        val pm = context.packageManager
-        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val filter = query.trim().lowercase()
-        val names = pm.queryIntentActivities(launchIntent, 0)
-            .mapNotNull { info ->
-                val pkg = info.activityInfo.packageName
-                val label = info.loadLabel(pm).toString().trim()
-                if (label.isEmpty() || BlockedApps.isBlockedPackage(pkg) || BlockedApps.isBlockedAppName(label)) {
-                    null
-                } else {
-                    label
-                }
-            }
+        val names = getLauncherApps()
+            .asSequence()
+            .filter { !BlockedApps.isBlockedPackage(it.packageName) && !BlockedApps.isBlockedAppName(it.label) }
+            .map { it.label }
             .distinct()
             .filter { filter.isEmpty() || it.lowercase().contains(filter) }
             .sorted()
             .take(40)
+            .toList()
 
         return JsonObject().apply {
             addProperty("ok", true)

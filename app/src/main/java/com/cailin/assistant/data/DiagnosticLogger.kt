@@ -12,9 +12,12 @@ data class DiagnosticEvent(
     val tag: String,
     val message: String
 ) {
-    fun formattedTime(): String {
-        val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
-        return fmt.format(Date(timestampMs))
+    fun formattedTime(): String = TIME_FMT.get()?.format(Date(timestampMs)) ?: ""
+
+    private companion object {
+        val TIME_FMT: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+            SimpleDateFormat("HH:mm:ss", Locale.US)
+        }
     }
 }
 

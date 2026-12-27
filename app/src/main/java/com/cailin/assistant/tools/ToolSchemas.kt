@@ -8,7 +8,11 @@ import com.google.gson.JsonObject
  */
 object ToolSchemas {
 
-    fun buildToolsArray(): JsonArray {
+    private val cachedToolsArray: JsonArray by lazy { createToolsArray() }
+
+    fun buildToolsArray(): JsonArray = cachedToolsArray
+
+    private fun createToolsArray(): JsonArray {
         val declarations = JsonArray().apply {
             // Screen tools (7)
             add(fn("inspect_screen", "Read the current screen's labeled elements.", emptyMap()))

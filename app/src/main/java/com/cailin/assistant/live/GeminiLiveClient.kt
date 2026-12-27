@@ -1,15 +1,14 @@
 package com.cailin.assistant.live
 
 import com.cailin.assistant.data.CailinConstants
+import com.cailin.assistant.engine.CailinHttpClients
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
-import java.util.concurrent.TimeUnit
 
 /**
  * WebSocket transport for Gemini Live BidiGenerateContent.
@@ -77,11 +76,8 @@ class GeminiLiveClient(
     }
 
     companion object {
-        private val sharedClient: OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
-            .build()
+        private val sharedClient
+            get() = CailinHttpClients.liveWebSocket
 
         /**
          * Opens a real Gemini Live WebSocket, awaits setupComplete (9s timeout),

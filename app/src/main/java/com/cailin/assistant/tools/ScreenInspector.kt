@@ -9,6 +9,7 @@ import com.google.gson.JsonObject
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.service.CailinAccessibilityService
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 data class ScreenElement(
     val number: Int,
@@ -72,6 +73,7 @@ class ScreenInspector(private val context: Context) {
 
     @Volatile
     private var lastSnapshot: ScreenSnapshot? = null
+    private val appLabelCache = ConcurrentHashMap<String, String>()
 
     fun inspectNow(): ScreenSnapshot? {
         val service = CailinAccessibilityService.instance ?: return null
@@ -90,27 +92,27 @@ class ScreenInspector(private val context: Context) {
 
     fun waitForSettle(previousSignature: String?): Pair<ScreenSnapshot?, Boolean> {
         val service = CailinAccessibilityService.instance ?: return null to false
-        // Initial pause after action so animations begin before polling.
-        runCatching { Thread.sleep(280) }
+        // Brief pause after action so animations/window updates begin before polling.
+        runCatching { Thread.sleep(110) }
 
         val startMs = System.currentTimeMillis()
         var stableSinceMs = 0L
         var lastSeenSig = ""
         var latestSnap: ScreenSnapshot? = null
 
-        while (System.currentTimeMillis() - startMs < 1_500L) {
+        while (System.currentTimeMillis() - startMs < 1_050L) {
             val snap = service.runOnWorkerBlocking { captureOnWorker(service) }
             if (snap != null) {
                 latestSnap = snap
                 if (snap.signature == lastSeenSig && !snap.loading) {
                     if (stableSinceMs == 0L) stableSinceMs = System.currentTimeMillis()
-                    if (System.currentTimeMillis() - stableSinceMs >= 220L) break
+                    if (System.currentTimeMillis() - stableSinceMs >= 130L) break
                 } else {
                     lastSeenSig = snap.signature
                     stableSinceMs = System.currentTimeMillis()
                 }
             }
-            runCatching { Thread.sleep(100) }
+            runCatching { Thread.sleep(60) }
         }
 
         val resolved = latestSnap ?: inspectNow() ?: lastSnapshot
@@ -371,16 +373,20 @@ class ScreenInspector(private val context: Context) {
     }
 
     private fun cleanLabel(raw: String): String =
-        raw.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(60)
+        raw.replace(WHITESPACE_REGEX, " ").trim().take(60)
 
-    private fun resolveAppLabel(pkg: String): String = runCatching {
-        val pm = context.packageManager
-        val info = pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA)
-        pm.getApplicationLabel(info).toString()
-    }.getOrDefault(pkg)
+    private fun resolveAppLabel(pkg: String): String =
+        appLabelCache.getOrPut(pkg) {
+            runCatching {
+                val pm = context.packageManager
+                val info = pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA)
+                pm.getApplicationLabel(info).toString()
+            }.getOrDefault(pkg)
+        }
 
     private companion object {
         const val MAX_TREE_DEPTH = 32
         const val MAX_VISITED_NODES = 650
+        val WHITESPACE_REGEX = Regex("[\\r\\n\\t]+")
     }
 }
