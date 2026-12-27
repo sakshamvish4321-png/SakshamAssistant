@@ -71,6 +71,13 @@ fun HomeScreen(
     sessionsToday: Int = 0,
     memoryCount: Int = 0,
     customCommands: List<CustomCommand> = emptyList(),
+    accessibilityWarning: Boolean = false,
+    activeCallLabel: String = "",
+    updateAvailableLabel: String = "",
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onOpenCallScreen: () -> Unit = {},
+    onOpenUpdateCenter: () -> Unit = {},
+    onOpenReliability: () -> Unit = {},
     onRunCommand: (CustomCommand) -> Unit = {},
     onTogglePrivateMode: () -> Unit = {},
     onOpenControlCenter: () -> Unit = {},
@@ -118,7 +125,12 @@ fun HomeScreen(
             reducedMotion = reducedMotion,
             wakePulseTrigger = wakePulseTrigger
         )
-        if (privateMode || (dashboardEnabled && greetingText.isNotBlank())) {
+        if (privateMode ||
+            (dashboardEnabled && greetingText.isNotBlank()) ||
+            accessibilityWarning ||
+            activeCallLabel.isNotBlank() ||
+            updateAvailableLabel.isNotBlank()
+        ) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -144,6 +156,42 @@ fun HomeScreen(
                         )
                     )
                 }
+                if (activeCallLabel.isNotBlank()) {
+                    Text(
+                        text = activeCallLabel.lowercase(),
+                        style = CailinTextStyles.statusMono,
+                        color = palette.accent,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenCallScreen
+                        )
+                    )
+                }
+                if (accessibilityWarning) {
+                    Text(
+                        text = "accessibility off -> fix",
+                        style = CailinTextStyles.statusMono,
+                        color = palette.accent,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenAccessibilitySettings
+                        )
+                    )
+                }
+                if (updateAvailableLabel.isNotBlank()) {
+                    Text(
+                        text = updateAvailableLabel.lowercase(),
+                        style = CailinTextStyles.statusMono,
+                        color = palette.accent,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenUpdateCenter
+                        )
+                    )
+                }
             }
         }
 
@@ -154,6 +202,16 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                text = "calls",
+                style = CailinTextStyles.actionMono,
+                color = palette.secondary,
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onOpenCallScreen
+                )
+            )
             Text(
                 text = "control",
                 style = CailinTextStyles.actionMono,

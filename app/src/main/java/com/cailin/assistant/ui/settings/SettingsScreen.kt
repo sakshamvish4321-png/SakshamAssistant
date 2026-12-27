@@ -34,12 +34,16 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.cailin.assistant.call.ActiveCallSnapshot
+import com.cailin.assistant.call.CallControlMode
+import com.cailin.assistant.call.DuringCallVoicePolicy
 import com.cailin.assistant.data.CommandActionType
 import com.cailin.assistant.data.CustomCommand
 import com.cailin.assistant.data.DeletionScope
 import com.cailin.assistant.data.DiagnosticEvent
 import com.cailin.assistant.data.LlmRouterConfig
 import com.cailin.assistant.data.MemoryEntry
+import com.cailin.assistant.data.MigrationOutcome
 import com.cailin.assistant.data.OrbColorMode
 import com.cailin.assistant.data.OrbStyle
 import com.cailin.assistant.data.PersonalizationSettings
@@ -49,9 +53,18 @@ import com.cailin.assistant.data.ThemePreset
 import com.cailin.assistant.data.VoiceEnginePolicy
 import com.cailin.assistant.data.WakeListeningMode
 import com.cailin.assistant.data.WakeWordConfig
+import com.cailin.assistant.service.AssistantControlState
 import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.update.UpdateCenterScreen
+import com.cailin.assistant.update.InstallSessionStatus
+import com.cailin.assistant.update.InstalledVersionInfo
+import com.cailin.assistant.update.UpdateDownloadState
+import com.cailin.assistant.update.UpdateHistoryEntry
+import com.cailin.assistant.update.UpdateManifest
+import com.cailin.assistant.update.UpdateSettings
+import com.cailin.assistant.update.UpdateSourceType
 import com.cailin.assistant.wake.VoiceMatchResult
 import com.cailin.assistant.wake.WakeEngineStatus
 
@@ -66,7 +79,9 @@ private enum class SettingsPage {
     PERMISSIONS,
     MEMORIES,
     WAKE_WORDS,
-    CONTROL_CENTER
+    CONTROL_CENTER,
+    RELIABILITY,
+    UPDATE_CENTER
 }
 
 /**
@@ -143,6 +158,55 @@ fun SettingsScreen(
     onExportEncrypted: (String) -> Unit = {},
     onDeleteData: (DeletionScope) -> Unit = {},
     startInControlCenter: Boolean = false,
+    startInUpdateCenter: Boolean = false,
+    startInReliability: Boolean = false,
+    controlState: AssistantControlState = AssistantControlState(),
+    callSnapshot: ActiveCallSnapshot = ActiveCallSnapshot(),
+    callControlMode: CallControlMode = CallControlMode.COMPANION_TELEPHONY,
+    isDefaultDialer: Boolean = false,
+    inCallServiceConnected: Boolean = false,
+    hasPhonePermissions: Boolean = false,
+    hasContactsPermission: Boolean = false,
+    hasCalendarPermission: Boolean = false,
+    hasNotificationPermission: Boolean = false,
+    hasNotificationListener: Boolean = false,
+    hasOverlayPermission: Boolean = false,
+    onStopAiProcessing: () -> Unit = {},
+    onToggleVoicePause: () -> Unit = {},
+    onToggleAutomationPause: () -> Unit = {},
+    onResumeAssistant: () -> Unit = {},
+    onRequestPhonePermissions: () -> Unit = {},
+    onRequestDefaultDialer: () -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onOpenNotificationListenerSettings: () -> Unit = {},
+    onOpenOverlaySettings: () -> Unit = {},
+    onRequestCalendarPermission: () -> Unit = {},
+    onSelectDuringCallVoicePolicy: (DuringCallVoicePolicy) -> Unit = {},
+    onOpenCallScreen: () -> Unit = {},
+    installedVersionInfo: InstalledVersionInfo = InstalledVersionInfo("com.cailin.assistant", "5.0.0", 7L, emptyList()),
+    updateSettings: UpdateSettings = UpdateSettings(),
+    latestManifest: UpdateManifest? = null,
+    updateAvailable: Boolean = false,
+    mandatoryUpdate: Boolean = false,
+    updateDownloadState: UpdateDownloadState = UpdateDownloadState(),
+    installSessionStatus: InstallSessionStatus = InstallSessionStatus(),
+    lastUpdateError: String = "",
+    downloadDirectoryPath: String = "",
+    canRequestPackageInstalls: Boolean = false,
+    updateHistory: List<UpdateHistoryEntry> = emptyList(),
+    migrationOutcome: MigrationOutcome? = null,
+    onCheckUpdates: () -> Unit = {},
+    onStartOrResumeUpdateDownload: () -> Unit = {},
+    onPauseUpdateDownload: () -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
+    onRemindUpdateLater: () -> Unit = {},
+    onOpenUnknownAppsSettings: () -> Unit = {},
+    onToggleAutoUpdateCheck: (Boolean) -> Unit = {},
+    onToggleWifiOnlyUpdate: (Boolean) -> Unit = {},
+    onToggleUpdateNotifications: (Boolean) -> Unit = {},
+    onSelectUpdateSourceType: (UpdateSourceType) -> Unit = {},
+    onSaveCustomUpdateUrl: (String) -> Unit = {},
     wakeWordConfig: WakeWordConfig = WakeWordConfig(),
     wakeEngineStatus: WakeEngineStatus = WakeEngineStatus(),
     orbState: OrbState = OrbState.STANDBY,
@@ -185,8 +249,15 @@ fun SettingsScreen(
     val hairline = with(LocalDensity.current) { 1.toDp() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var page by remember(startInControlCenter) {
-        mutableStateOf(if (startInControlCenter) SettingsPage.CONTROL_CENTER else SettingsPage.MAIN)
+    var page by remember(startInControlCenter, startInUpdateCenter, startInReliability) {
+        mutableStateOf(
+            when {
+                startInUpdateCenter -> SettingsPage.UPDATE_CENTER
+                startInReliability -> SettingsPage.RELIABILITY
+                startInControlCenter -> SettingsPage.CONTROL_CENTER
+                else -> SettingsPage.MAIN
+            }
+        )
     }
     var phoneControlConnected by remember { mutableStateOf(isAccessibilityConnected()) }
     var phoneControlConfigured by remember { mutableStateOf(isAccessibilityConfigured()) }
@@ -333,6 +404,31 @@ fun SettingsScreen(
                             value = if (serviceRunning) "running" else "standby",
                             hairline = hairline,
                             onClick = { page = SettingsPage.CONTROL_CENTER }
+                        )
+                        // Row 11 - permissions & reliability dashboard
+                        SettingsRow(
+                            label = "reliability & permissions",
+                            value = controlState.accessibilityStatus.label,
+                            hairline = hairline,
+                            onClick = { page = SettingsPage.RELIABILITY }
+                        )
+                        // Row 12 - call assistant
+                        SettingsRow(
+                            label = "call assistant",
+                            value = if (isDefaultDialer) "default dialer" else "companion",
+                            hairline = hairline,
+                            onClick = onOpenCallScreen
+                        )
+                        // Row 13 - update center
+                        SettingsRow(
+                            label = "update center",
+                            value = if (updateAvailable && latestManifest != null) {
+                                "new v${latestManifest.latestVersionName}"
+                            } else {
+                                "v${installedVersionInfo.versionName}"
+                            },
+                            hairline = hairline,
+                            onClick = { page = SettingsPage.UPDATE_CENTER }
                         )
                         Spacer(modifier = Modifier.height(24.dp))
                     }
@@ -512,7 +608,82 @@ fun SettingsScreen(
                         onToggleReducedMotion = onToggleReducedMotion,
                         onOpenWakeWordSettings = { page = SettingsPage.WAKE_WORDS },
                         onOpenPersonalization = { page = SettingsPage.PERSONALIZATION },
+                        controlState = controlState,
+                        onStopAiProcessing = onStopAiProcessing,
+                        onToggleVoicePause = onToggleVoicePause,
+                        onToggleAutomationPause = onToggleAutomationPause,
+                        onResumeAssistant = onResumeAssistant,
+                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                        onOpenReliabilityDashboard = { page = SettingsPage.RELIABILITY },
+                        onOpenUpdateCenter = { page = SettingsPage.UPDATE_CENTER },
+                        onOpenCallScreen = onOpenCallScreen,
                         onClearDiagnostics = onClearDiagnostics,
+                        onBack = { page = SettingsPage.MAIN }
+                    )
+                }
+
+                SettingsPage.RELIABILITY -> {
+                    ReliabilityDashboardScreen(
+                        controlState = controlState,
+                        callSnapshot = callSnapshot,
+                        callControlMode = callControlMode,
+                        isDefaultDialer = isDefaultDialer,
+                        inCallServiceConnected = inCallServiceConnected,
+                        hasPhonePermissions = hasPhonePermissions,
+                        hasContactsPermission = hasContactsPermission,
+                        hasCalendarPermission = hasCalendarPermission,
+                        hasMicPermission = hasMicPermission(),
+                        hasNotificationPermission = hasNotificationPermission,
+                        hasNotificationListener = hasNotificationListener,
+                        hasOverlayPermission = hasOverlayPermission,
+                        backgroundServiceRunning = serviceRunning,
+                        batteryUnrestricted = batteryUnrestricted,
+                        wakeStatus = wakeEngineStatus,
+                        onStopAiProcessing = onStopAiProcessing,
+                        onToggleVoicePause = onToggleVoicePause,
+                        onToggleAutomationPause = onToggleAutomationPause,
+                        onResumeAssistant = onResumeAssistant,
+                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                        onRequestPhonePermissions = onRequestPhonePermissions,
+                        onRequestDefaultDialer = onRequestDefaultDialer,
+                        onRequestMicPermission = onRequestMicPermission,
+                        onRequestNotificationPermission = onRequestNotificationPermission,
+                        onOpenNotificationListenerSettings = onOpenNotificationListenerSettings,
+                        onToggleBackgroundService = { onToggleService(!serviceRunning) },
+                        onOpenOverlaySettings = onOpenOverlaySettings,
+                        onRequestCalendarPermission = onRequestCalendarPermission,
+                        onSelectDuringCallVoicePolicy = onSelectDuringCallVoicePolicy,
+                        onOpenCallScreen = onOpenCallScreen,
+                        onBack = { page = SettingsPage.MAIN }
+                    )
+                }
+
+                SettingsPage.UPDATE_CENTER -> {
+                    UpdateCenterScreen(
+                        installedInfo = installedVersionInfo,
+                        updateSettings = updateSettings,
+                        latestManifest = latestManifest,
+                        updateAvailable = updateAvailable,
+                        mandatoryUpdate = mandatoryUpdate,
+                        downloadState = updateDownloadState,
+                        installStatus = installSessionStatus,
+                        lastCheckError = lastUpdateError,
+                        downloadDirectoryPath = downloadDirectoryPath,
+                        canRequestPackageInstalls = canRequestPackageInstalls,
+                        updateHistory = updateHistory,
+                        migrationOutcome = migrationOutcome,
+                        onCheckAgain = onCheckUpdates,
+                        onStartOrResumeDownload = onStartOrResumeUpdateDownload,
+                        onPauseDownload = onPauseUpdateDownload,
+                        onCancelDownload = onCancelUpdateDownload,
+                        onInstallUpdate = onInstallUpdate,
+                        onRemindLater = onRemindUpdateLater,
+                        onOpenUnknownAppsSettings = onOpenUnknownAppsSettings,
+                        onToggleAutoCheck = onToggleAutoUpdateCheck,
+                        onToggleWifiOnly = onToggleWifiOnlyUpdate,
+                        onToggleNotifications = onToggleUpdateNotifications,
+                        onSelectSourceType = onSelectUpdateSourceType,
+                        onSaveCustomUrl = onSaveCustomUpdateUrl,
                         onBack = { page = SettingsPage.MAIN }
                     )
                 }

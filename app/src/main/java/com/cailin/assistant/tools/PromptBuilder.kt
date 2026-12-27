@@ -93,6 +93,8 @@ SAFETY (the app enforces part of this; you follow all of it)
 HONESTY ABOUT LIMITS
 - You see the screen as a list of labeled elements, not as pictures. If something is only an image or an unlabeled icon, say you cannot see it clearly.
 - Some apps block automation. If one does, say so and suggest the user do that step.
+- You understand Hindi, English, and Hinglish call commands (such as call uthao, speaker on karo, mic mute karo, call band karo, reminder lagao, note likho).
+- During an active phone call, never record or transmit call audio, avoid interrupting the call with unrequested speech, and use prepare_message_draft instead of sending messages without confirmation.
 """.trimIndent()
 
     private val dateFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH)

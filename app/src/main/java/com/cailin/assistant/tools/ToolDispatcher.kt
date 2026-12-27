@@ -4,6 +4,9 @@ import android.content.Context
 import com.google.gson.JsonObject
 import com.cailin.assistant.agent.AutonomousAgentEngine
 import com.cailin.assistant.agent.WorkflowAndSchedulerStore
+import com.cailin.assistant.assistant.CallNotesStore
+import com.cailin.assistant.assistant.MessageDraftStore
+import com.cailin.assistant.call.CallStateManager
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.ChatHistoryStore
@@ -43,7 +46,10 @@ class ToolDispatcher(
     agentEngineProvider: () -> AutonomousAgentEngine,
     webClient: WebIntelligenceClient,
     unlockHelper: DeviceUnlockHelper,
-    recentPcmProvider: () -> ByteArray
+    recentPcmProvider: () -> ByteArray,
+    callStateManager: CallStateManager,
+    callNotesStore: CallNotesStore,
+    messageDraftStore: MessageDraftStore
 ) {
     private val inspector = ScreenInspector(context.applicationContext)
     private val screenActions = ScreenActions(context.applicationContext, inspector, securityStore)
@@ -59,7 +65,10 @@ class ToolDispatcher(
         agentEngineProvider = agentEngineProvider,
         webClient = webClient,
         unlockHelper = unlockHelper,
-        recentPcmProvider = recentPcmProvider
+        recentPcmProvider = recentPcmProvider,
+        callStateManager = callStateManager,
+        callNotesStore = callNotesStore,
+        messageDraftStore = messageDraftStore
     )
 
     private val cancelled = AtomicBoolean(false)
@@ -152,7 +161,8 @@ class ToolDispatcher(
             label = args.str("label"),
             text = args.str("text"),
             submit = args.bool("submit", false),
-            clearFirst = args.bool("clear_first", false)
+            clearFirst = args.bool("clear_first", false),
+            userConfirmed = args.bool("user_confirmed", false)
         )
         "scroll" -> screenActions.scroll(
             direction = args.str("direction", "down"),
@@ -230,6 +240,21 @@ class ToolDispatcher(
         "read_clipboard" -> directTools.readClipboard()
         "search_files" -> directTools.searchFiles(args.str("query"))
         "run_workflow" -> directTools.runWorkflow(args.str("name"))
+        "get_call_state" -> directTools.getCallState()
+        "answer_call" -> directTools.answerCall()
+        "reject_call" -> directTools.rejectCall(args.bool("user_confirmed", false))
+        "end_call" -> directTools.endCall(args.bool("user_confirmed", false))
+        "set_call_speaker" -> directTools.setCallSpeaker(args.bool("on", false))
+        "set_call_mute" -> directTools.setCallMute(args.bool("muted", false))
+        "hold_call" -> directTools.holdCall()
+        "resume_call" -> directTools.resumeCall()
+        "search_contacts" -> directTools.searchContacts(args.str("query"))
+        "open_contacts" -> directTools.openContacts()
+        "create_note" -> directTools.createNote(args.str("content"), args.str("title"))
+        "list_notes" -> directTools.listNotes()
+        "check_calendar" -> directTools.checkCalendar(args.int("hours_ahead", 48))
+        "calculate" -> directTools.calculate(args.str("expression"))
+        "prepare_message_draft" -> directTools.prepareMessageDraft(args.str("recipient"), args.str("message"))
         "task_done" -> {
             stepCount.set(0)
             JsonObject().apply {

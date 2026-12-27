@@ -12,12 +12,22 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.cailin.assistant.data.DiagnosticLogger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+
+data class UiChangeEvent(
+    val packageName: String = "",
+    val eventType: Int = 0,
+    val timestampMs: Long = 0L
+)
 
 /**
  * AccessibilityService providing a dedicated HandlerThread for ScreenInspector
  * and screen actions. Never reads or stores content unless a tool explicitly asks.
+ * Never calls disableSelf() during stop/pause assistant actions.
  */
 class CailinAccessibilityService : AccessibilityService() {
 
@@ -42,6 +52,7 @@ class CailinAccessibilityService : AccessibilityService() {
         }
         ensureWorkerReady()
         instance = this
+        AccessibilityStateManager.get(this).onServiceConnected()
         DiagnosticLogger.log("Accessibility", "Service connected")
     }
 
@@ -52,6 +63,18 @@ class CailinAccessibilityService : AccessibilityService() {
         if (!pkg.isNullOrBlank()) {
             foregroundPackage = pkg
         }
+        if (event != null) {
+            val type = event.eventType
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+            ) {
+                _uiChangeEvents.value = UiChangeEvent(
+                    packageName = pkg.orEmpty(),
+                    eventType = type,
+                    timestampMs = System.currentTimeMillis()
+                )
+            }
+        }
     }
 
     override fun onInterrupt() {
@@ -60,12 +83,14 @@ class CailinAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         if (instance === this) instance = null
+        AccessibilityStateManager.get(this).onServiceUnbound()
         DiagnosticLogger.log("Accessibility", "Service unbound")
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        AccessibilityStateManager.get(this).onServiceDestroyed()
         DiagnosticLogger.log("Accessibility", "Service destroyed")
         synchronized(threadLock) {
             runCatching { workerThread?.quitSafely() }
@@ -149,6 +174,9 @@ class CailinAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: CailinAccessibilityService? = null
             private set
+
+        private val _uiChangeEvents = MutableStateFlow(UiChangeEvent())
+        val uiChangeEvents: StateFlow<UiChangeEvent> = _uiChangeEvents.asStateFlow()
 
         fun isConnected(): Boolean = instance != null
 

@@ -5,6 +5,7 @@ import com.cailin.assistant.audio.AudioSessionRouter
 import com.cailin.assistant.audio.ChimePlayer
 import com.cailin.assistant.audio.MicRecorder
 import com.cailin.assistant.audio.PcmPlayer
+import com.cailin.assistant.call.CallStateManager
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.MemoryStore
@@ -89,8 +90,11 @@ class LiveVoiceSession(
         onState(OrbState.THINKING)
         // Start WebSocket handshake in parallel with audio setup for minimum first-byte latency.
         openSocket(preferences.getVoice())
-        router.acquire()
-        ChimePlayer.playConnectChime()
+        val callOngoing = CallStateManager.get(appContext).isCallActiveOrRinging()
+        if (!callOngoing) {
+            router.acquire()
+            ChimePlayer.playConnectChime()
+        }
 
         val player = PcmPlayer(
             onAudioLevel = { lvl -> onAudioLevel(lvl) },
@@ -101,7 +105,9 @@ class LiveVoiceSession(
             }
         )
         pcmPlayer = player
-        player.start()
+        if (!callOngoing) {
+            player.start()
+        }
 
         val recorder = MicRecorder(
             onChunk = { chunk ->
@@ -223,7 +229,9 @@ class LiveVoiceSession(
 
             is LiveEvent.AudioChunk -> {
                 lastActivityMs.set(System.currentTimeMillis())
-                pcmPlayer?.enqueue(event.pcmBytes)
+                if (!CallStateManager.get(appContext).isCallActiveOrRinging()) {
+                    pcmPlayer?.enqueue(event.pcmBytes)
+                }
             }
 
             is LiveEvent.Interrupted -> {

@@ -25,6 +25,12 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.cailin.assistant.agent.AutonomousAgentEngine
 import com.cailin.assistant.agent.WorkflowAndSchedulerStore
+import com.cailin.assistant.assistant.CalculatorEngine
+import com.cailin.assistant.assistant.CalendarHelper
+import com.cailin.assistant.assistant.CallNotesStore
+import com.cailin.assistant.assistant.MessageDraftStore
+import com.cailin.assistant.call.CallStateManager
+import com.cailin.assistant.call.ContactsHelper
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.ChatHistoryStore
@@ -57,7 +63,10 @@ class DirectTools(
     private val agentEngineProvider: () -> AutonomousAgentEngine,
     private val webClient: WebIntelligenceClient,
     private val unlockHelper: DeviceUnlockHelper,
-    private val recentPcmProvider: () -> ByteArray
+    private val recentPcmProvider: () -> ByteArray,
+    private val callStateManager: CallStateManager,
+    private val callNotesStore: CallNotesStore,
+    private val messageDraftStore: MessageDraftStore
 ) {
     private val confirmedNumbers = ConcurrentHashMap.newKeySet<String>()
     private val confirmedSmsTargets = ConcurrentHashMap.newKeySet<String>()
@@ -469,13 +478,12 @@ class DirectTools(
         }
         confirmedNumbers.add(normalizedKey)
 
-        val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(resolved.second)}")).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val callResult = callStateManager.placeOutgoingCall(resolved.second, resolved.first)
+        return if (callResult.ok) {
+            ok(callResult.message)
+        } else {
+            err(callResult.errorCode.ifBlank { "call_failed" }, callResult.message)
         }
-        return runCatching {
-            context.startActivity(callIntent)
-            ok("calling ${resolved.first}")
-        }.getOrElse { err("call_failed", "Could not start the call.") }
     }
 
     fun sendSms(recipient: String, message: String, userConfirmed: Boolean): JsonObject {
@@ -704,6 +712,169 @@ class DirectTools(
         } ?: return err("workflow_not_found", "No matching workflow found for '$name'.")
         agentEngineProvider().runWorkflow(wf)
         return ok("started workflow ${wf.name}")
+    }
+
+    fun getCallState(): JsonObject {
+        val snap = callStateManager.callSnapshot.value
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("phase", snap.phase.label)
+            addProperty("caller_name", snap.displayName)
+            addProperty("caller_number", snap.phoneNumber)
+            addProperty("duration_seconds", snap.durationSec)
+            addProperty("duration_formatted", snap.formattedDuration())
+            addProperty("is_muted", snap.isMuted)
+            addProperty("audio_route", snap.audioRoute.label)
+            addProperty("supports_hold", snap.supportsHold)
+            addProperty("is_default_dialer", callStateManager.isDefaultDialer.value)
+            addProperty("control_mode", callStateManager.getControlMode().label)
+        }
+    }
+
+    fun answerCall(): JsonObject {
+        val res = callStateManager.answerIncomingCall()
+        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "answer_failed" }, res.message)
+    }
+
+    fun rejectCall(userConfirmed: Boolean): JsonObject {
+        if (securityStore.current().confirmCalls && !userConfirmed) {
+            return err("needs_confirmation", "Confirm rejecting the incoming call before passing user_confirmed=true.")
+        }
+        val res = callStateManager.rejectIncomingCall()
+        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "reject_failed" }, res.message)
+    }
+
+    fun endCall(userConfirmed: Boolean): JsonObject {
+        if (securityStore.current().confirmCalls && !userConfirmed) {
+            return err("needs_confirmation", "Confirm ending the active call before passing user_confirmed=true.")
+        }
+        val res = callStateManager.endActiveCall()
+        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "end_failed" }, res.message)
+    }
+
+    fun setCallSpeaker(on: Boolean): JsonObject {
+        val res = callStateManager.setSpeakerphone(on)
+        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "speaker_failed" }, res.message)
+    }
+
+    fun setCallMute(muted: Boolean): JsonObject {
+        val res = callStateManager.setMicrophoneMuted(muted)
+        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "mute_failed" }, res.message)
+    }
+
+    fun holdCall(): JsonObject {
+        val res = callStateManager.holdCall()
+        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "hold_failed" }, res.message)
+    }
+
+    fun resumeCall(): JsonObject {
+        val res = callStateManager.resumeCall()
+        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "resume_failed" }, res.message)
+    }
+
+    fun searchContacts(query: String): JsonObject {
+        if (!ContactsHelper.hasContactsPermission(context)) {
+            val granted = PermissionProxyActivity.requestBlocking(context, arrayOf(Manifest.permission.READ_CONTACTS))
+            if (!granted) {
+                return err("permission_denied", "Contacts permission is needed to search contacts.")
+            }
+        }
+        val matches = ContactsHelper.searchContacts(context, query, 10)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", matches.size)
+            add("contacts", JsonArray().apply {
+                matches.forEach { c ->
+                    add("${c.displayName} (${c.phoneTypeLabel}): ${c.phoneNumber}")
+                }
+            })
+        }
+    }
+
+    fun openContacts(): JsonObject {
+        return if (ContactsHelper.openContactsApp(context)) {
+            ok("opened contacts")
+        } else {
+            err("contacts_failed", "Could not open contacts app.")
+        }
+    }
+
+    fun createNote(content: String, title: String): JsonObject {
+        val caller = callStateManager.callSnapshot.value.let {
+            if (it.phase.isOngoingOrRinging()) it.bestCallerTitle() else ""
+        }
+        val note = callNotesStore.addNote(content = content, title = title, callerContext = caller)
+            ?: return err("invalid_note", "Provide non-empty note content.")
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("id", note.id)
+            addProperty("message", "note saved: ${note.title}")
+        }
+    }
+
+    fun listNotes(): JsonObject {
+        val items = callNotesStore.notes.value.take(10)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", items.size)
+            add("notes", JsonArray().apply {
+                items.forEach { n ->
+                    val ctx = if (n.callerContext.isNotBlank()) " [call: ${n.callerContext}]" else ""
+                    add("${n.title}: ${n.content}$ctx")
+                }
+            })
+        }
+    }
+
+    fun checkCalendar(hoursAhead: Int): JsonObject {
+        if (!CalendarHelper.hasCalendarPermission(context)) {
+            val granted = PermissionProxyActivity.requestBlocking(context, arrayOf(Manifest.permission.READ_CALENDAR))
+            if (!granted) {
+                return err("permission_denied", "Calendar permission is needed to check upcoming events.")
+            }
+        }
+        val events = CalendarHelper.getUpcomingEvents(context, hoursAhead, 8)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", events.size)
+            add("events", JsonArray().apply {
+                events.forEach { ev ->
+                    val loc = if (ev.location.isNotBlank()) " @ ${ev.location}" else ""
+                    add("${ev.formattedWindow()} - ${ev.title}$loc")
+                }
+            })
+        }
+    }
+
+    fun calculate(expression: String): JsonObject {
+        val res = CalculatorEngine.evaluate(expression)
+        return if (res.ok) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("result", res.formatted)
+                addProperty("message", "Result: ${res.formatted}")
+            }
+        } else {
+            err("calc_error", res.error)
+        }
+    }
+
+    fun prepareMessageDraft(recipient: String, message: String): JsonObject {
+        val resolved = if (ContactsHelper.hasContactsPermission(context)) {
+            resolvePhoneNumber(recipient)
+        } else {
+            null
+        }
+        val draft = messageDraftStore.createDraft(
+            recipientName = resolved?.first ?: recipient,
+            recipientNumber = resolved?.second ?: "",
+            body = message
+        ) ?: return err("invalid_draft", "Provide recipient and safe message text.")
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("id", draft.id)
+            addProperty("message", "draft saved for ${draft.recipientName} (not sent)")
+        }
     }
 
     private fun resolvePhoneNumber(query: String): Pair<String, String>? {

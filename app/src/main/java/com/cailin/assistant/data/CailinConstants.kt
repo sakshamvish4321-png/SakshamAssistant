@@ -33,6 +33,9 @@ object CailinConstants {
     const val NOTIFICATION_CHANNEL_ID = "cailin_service_channel"
     const val NOTIFICATION_ID = 1001
     const val ACTION_STOP = "com.cailin.assistant.ACTION_STOP"
+    const val ACTION_STOP_AI = "com.cailin.assistant.ACTION_STOP_AI"
+    const val ACTION_PAUSE_VOICE = "com.cailin.assistant.ACTION_PAUSE_VOICE"
+    const val ACTION_RESUME_ASSISTANT = "com.cailin.assistant.ACTION_RESUME_ASSISTANT"
     const val ACTION_START_SESSION = "com.cailin.assistant.ACTION_START_SESSION"
     const val ACTION_LOCKSCREEN_ASSIST = "com.cailin.assistant.ACTION_LOCKSCREEN_ASSIST"
 

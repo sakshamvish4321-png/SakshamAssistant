@@ -81,7 +81,10 @@ class CailinForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            CailinConstants.ACTION_STOP -> controller.stopActiveSessionAndTasks()
+            CailinConstants.ACTION_STOP,
+            CailinConstants.ACTION_STOP_AI -> controller.stopAiProcessing()
+            CailinConstants.ACTION_PAUSE_VOICE -> controller.pauseVoiceListening()
+            CailinConstants.ACTION_RESUME_ASSISTANT -> controller.resumeAssistant()
             CailinConstants.ACTION_START_SESSION -> controller.startLiveSession()
             else -> controller.ensureWakeWordState()
         }
@@ -145,11 +148,26 @@ class CailinForegroundService : Service() {
                 this,
                 1,
                 Intent(this, CailinForegroundService::class.java).apply {
-                    action = CailinConstants.ACTION_STOP
+                    action = CailinConstants.ACTION_STOP_AI
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(0, getString(R.string.notification_stop), stopIntent)
+        } else {
+            val paused = AccessibilityStateManager.get(this).controlState.value.voiceListeningPaused
+            val toggleIntent = PendingIntent.getService(
+                this,
+                2,
+                Intent(this, CailinForegroundService::class.java).apply {
+                    action = if (paused) {
+                        CailinConstants.ACTION_RESUME_ASSISTANT
+                    } else {
+                        CailinConstants.ACTION_PAUSE_VOICE
+                    }
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, if (paused) "Resume" else "Pause Voice", toggleIntent)
         }
 
         return builder.build()

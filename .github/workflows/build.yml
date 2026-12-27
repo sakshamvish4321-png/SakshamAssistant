@@ -46,21 +46,73 @@ jobs:
       - name: Run JVM Unit Tests
         run: gradle :app:testDebugUnitTest --stacktrace --no-daemon
 
+      - name: Configure Permanent Signing Key (when secret is set)
+        id: signing
+        env:
+          CAILIN_KEYSTORE_BASE64: ${{ secrets.CAILIN_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$CAILIN_KEYSTORE_BASE64" ]; then
+            echo "$CAILIN_KEYSTORE_BASE64" | base64 --decode > /tmp/cailin-permanent.jks
+            echo "CAILIN_KEYSTORE_PATH=/tmp/cailin-permanent.jks" >> "$GITHUB_ENV"
+            echo "Permanent Cailin keystore decoded for consistent in-place APK upgrades."
+          else
+            echo "No CAILIN_KEYSTORE_BASE64 secret configured; using default debug keystore."
+          fi
+
       - name: Assemble Debug APK
+        env:
+          CAILIN_KEYSTORE_PASSWORD: ${{ secrets.CAILIN_KEYSTORE_PASSWORD }}
+          CAILIN_KEY_ALIAS: ${{ secrets.CAILIN_KEY_ALIAS }}
+          CAILIN_KEY_PASSWORD: ${{ secrets.CAILIN_KEY_PASSWORD }}
         run: gradle :app:assembleDebug --stacktrace --no-daemon
 
-      - name: Copy and verify APK
+      - name: Copy, verify APK and generate OTA manifest
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Cailin-debug.apk
           ls -lh Cailin-debug.apk
           unzip -l Cailin-debug.apk | grep -E "libvosk\.so|final\.mdl"
-          echo "APK size and Vosk check passed."
+          SHA256=$(sha256sum Cailin-debug.apk | awk '{print $1}')
+          SIZE_BYTES=$(stat -c%s Cailin-debug.apk)
+          echo "$SHA256  Cailin-debug.apk" > Cailin-debug.apk.sha256
+          VER_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VER_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          TAG_NAME="${GITHUB_REF_NAME:-v$VER_NAME}"
+          REPO_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/Cailin-debug.apk"
+          cat > update-manifest.json <<EOF
+          {
+            "latestVersionName": "${VER_NAME}",
+            "latestVersionCode": ${VER_CODE},
+            "minSupportedVersionCode": 1,
+            "apkUrl": "${REPO_URL}",
+            "sha256": "${SHA256}",
+            "sizeBytes": ${SIZE_BYTES},
+            "releaseDate": "$(date -u +%Y-%m-%d)",
+            "mandatory": false,
+            "newFeatures": [
+              "Smart Call Management & optional Default Dialer InCallService",
+              "Multilingual Hey Cailin Call Control (Hindi/English/Hinglish)",
+              "Silent During-Call Assistant, Notes, Calculator, Calendar & Task Engine",
+              "Accessibility Persistence & Independent Stop/Pause/Resume Controls",
+              "Smart OTA In-Place Auto Update System with SHA-256 & Signature Verification"
+            ],
+            "bugFixes": [
+              "Prevented AI voice output from interrupting active cellular calls",
+              "Preserved Android Accessibility state across assistant stop/resume cycles"
+            ],
+            "releaseNotes": "Cailin ${VER_NAME} (versionCode=${VER_CODE})"
+          }
+          EOF
+          cat update-manifest.json
+          echo "APK size, Vosk, and OTA manifest check passed."
 
       - name: Upload Cailin-debug.apk artifact
         uses: actions/upload-artifact@v4
         with:
           name: Cailin-debug-apk
-          path: Cailin-debug.apk
+          path: |
+            Cailin-debug.apk
+            Cailin-debug.apk.sha256
+            update-manifest.json
           if-no-files-found: error
 
       - name: Publish GitHub Release on Tag
@@ -69,7 +121,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          gh release create "$TAG" Cailin-debug.apk \
+          gh release create "$TAG" Cailin-debug.apk Cailin-debug.apk.sha256 update-manifest.json \
             --title "Cailin $TAG (com.cailin.assistant)" \
-            --notes "Cailin Voice Assistant $TAG automated CI release." \
-            || gh release upload "$TAG" Cailin-debug.apk --clobber
+            --notes "Cailin Voice Assistant $TAG automated CI release (supports verified in-place OTA upgrades)." \
+            || gh release upload "$TAG" Cailin-debug.apk Cailin-debug.apk.sha256 update-manifest.json --clobber

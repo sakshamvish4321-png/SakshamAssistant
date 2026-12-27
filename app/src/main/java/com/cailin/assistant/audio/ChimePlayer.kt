@@ -13,7 +13,11 @@ object ChimePlayer {
 
     private const val SAMPLE_RATE = 24_000
 
+    @Volatile
+    var suppressedForCall: Boolean = false
+
     fun playConnectChime() {
+        if (suppressedForCall) return
         Thread({
             val samples = buildTwoToneSamples()
             val attrs = AudioAttributes.Builder()

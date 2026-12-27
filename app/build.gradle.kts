@@ -12,16 +12,47 @@ android {
         applicationId = "com.cailin.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "4.1.0"
+        versionCode = 7
+        versionName = "5.0.0"
+    }
+
+    val keystorePath = System.getenv("CAILIN_KEYSTORE_PATH")
+        ?: (project.findProperty("CAILIN_KEYSTORE_PATH") as String?)
+    val keystorePassword = System.getenv("CAILIN_KEYSTORE_PASSWORD")
+        ?: (project.findProperty("CAILIN_KEYSTORE_PASSWORD") as String?)
+    val keyAliasName = System.getenv("CAILIN_KEY_ALIAS")
+        ?: (project.findProperty("CAILIN_KEY_ALIAS") as String?)
+    val keyPasswordVal = System.getenv("CAILIN_KEY_PASSWORD")
+        ?: (project.findProperty("CAILIN_KEY_PASSWORD") as String?)
+
+    signingConfigs {
+        if (!keystorePath.isNullOrBlank() &&
+            !keystorePassword.isNullOrBlank() &&
+            !keyAliasName.isNullOrBlank() &&
+            !keyPasswordVal.isNullOrBlank()
+        ) {
+            create("cailinPermanent") {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordVal
+            }
+        }
     }
 
     buildTypes {
+        val permanentSigning = signingConfigs.findByName("cailinPermanent")
         debug {
             isMinifyEnabled = false
+            if (permanentSigning != null) {
+                signingConfig = permanentSigning
+            }
         }
         release {
             isMinifyEnabled = false
+            if (permanentSigning != null) {
+                signingConfig = permanentSigning
+            }
         }
     }
 

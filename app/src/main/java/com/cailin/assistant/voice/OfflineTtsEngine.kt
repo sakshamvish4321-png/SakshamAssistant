@@ -59,6 +59,9 @@ class OfflineTtsEngine(
     @Volatile
     private var baseSpeed: Float = 1.0f
 
+    @Volatile
+    var callAudioSuppressed: Boolean = false
+
     init {
         initEngine()
     }
@@ -195,6 +198,7 @@ class OfflineTtsEngine(
     }
 
     fun speakSegment(text: String, flushQueue: Boolean = false) {
+        if (callAudioSuppressed) return
         val clean = sanitizeForSpeech(text)
         if (clean.isEmpty() || !initialized.get()) return
         val engine = tts ?: return

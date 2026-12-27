@@ -1,0 +1,150 @@
+package com.cailin.assistant.update
+
+import android.content.Context
+import com.cailin.assistant.data.DiagnosticLogger
+import com.cailin.assistant.data.EncryptedVault
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+
+/**
+ * Coordinates Cailin's OTA Update lifecycle:
+ * version detection, update checks, secure resumable downloads, SHA-256 & certificate verification,
+ * and in-place PackageInstaller execution.
+ */
+class OtaUpdateCoordinator(
+    context: Context,
+    private val scope: CoroutineScope,
+    vault: EncryptedVault
+) {
+    private val appContext = context.applicationContext
+    val store = UpdateStore(appContext, vault)
+    val downloadManager = ApkDownloadManager(appContext, scope)
+
+    private val _installedInfo = MutableStateFlow(VersionManager.getInstalledInfo(appContext))
+    val installedInfo: StateFlow<InstalledVersionInfo> = _installedInfo.asStateFlow()
+
+    private val _updateAvailable = MutableStateFlow(false)
+    val updateAvailable: StateFlow<Boolean> = _updateAvailable.asStateFlow()
+
+    private val _mandatoryUpdate = MutableStateFlow(false)
+    val mandatoryUpdate: StateFlow<Boolean> = _mandatoryUpdate.asStateFlow()
+
+    private val _lastCheckError = MutableStateFlow("")
+    val lastCheckError: StateFlow<String> = _lastCheckError.asStateFlow()
+
+    init {
+        val cached = store.latestManifest.value
+        if (cached != null) {
+            val installedCode = _installedInfo.value.versionCode
+            _updateAvailable.value = VersionManager.isUpdateAvailable(installedCode, cached)
+            _mandatoryUpdate.value = cached.mandatory ||
+                VersionManager.isBelowMinimumSupported(installedCode, cached)
+        }
+        if (store.currentSettings().autoCheckEnabled) {
+            UpdateCheckWorker.schedulePeriodic(appContext, store.currentSettings().checkIntervalHours)
+        }
+    }
+
+    fun checkOnLaunchIfDue() {
+        val settings = store.currentSettings()
+        if (!UpdateChecker.shouldRunAutoCheck(settings)) return
+        checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        scope.launch(Dispatchers.IO) {
+            val settings = store.currentSettings()
+            val installed = VersionManager.getInstalledInfo(appContext)
+            _installedInfo.value = installed
+            _lastCheckError.value = ""
+            if (manual) {
+                downloadManager.updateTransferStatus(
+                    UpdateTransferStatus.CHECKING,
+                    message = "Checking for updates..."
+                )
+            }
+
+            val outcome = UpdateChecker.checkForUpdate(
+                installedVersionCode = installed.versionCode,
+                settings = settings,
+                forceManual = manual
+            )
+
+            if (!outcome.ok) {
+                _lastCheckError.value = outcome.error
+                if (manual) {
+                    downloadManager.updateTransferStatus(
+                        UpdateTransferStatus.FAILED,
+                        error = outcome.error
+                    )
+                }
+                DiagnosticLogger.log("OTA", "Check failed: ${outcome.error}")
+                return@launch
+            }
+
+            if (outcome.skippedReason.isNotEmpty()) {
+                return@launch
+            }
+
+            store.recordCheckTimestamp()
+            val manifest = outcome.manifest
+            store.saveManifest(manifest)
+            _updateAvailable.value = outcome.updateAvailable
+            _mandatoryUpdate.value = outcome.mandatory
+
+            if (outcome.updateAvailable && manifest != null) {
+                downloadManager.updateTransferStatus(
+                    UpdateTransferStatus.UPDATE_AVAILABLE,
+                    message = "v${manifest.latestVersionName} available"
+                )
+                if (settings.notificationsEnabled &&
+                    System.currentTimeMillis() >= settings.remindLaterUntilMs
+                ) {
+                    UpdateCheckWorker.postUpdateNotification(appContext, manifest)
+                }
+                DiagnosticLogger.log("OTA", "Update available: v${manifest.latestVersionName} (${manifest.latestVersionCode})")
+            } else {
+                downloadManager.updateTransferStatus(
+                    UpdateTransferStatus.UP_TO_DATE,
+                    message = "You are on the latest version (v${installed.versionName})"
+                )
+                DiagnosticLogger.log("OTA", "Already up to date (v${installed.versionName})")
+            }
+        }
+    }
+
+    fun startOrResumeDownload() {
+        val manifest = store.latestManifest.value ?: return
+        downloadManager.startOrResume(manifest, store.currentSettings().wifiOnlyDownload)
+    }
+
+    fun pauseDownload() = downloadManager.pauseDownload()
+
+    fun cancelDownload() = downloadManager.cancelAndClearCache()
+
+    fun installDownloadedUpdate(): Boolean {
+        val manifest = store.latestManifest.value ?: return false
+        val path = downloadManager.state.value.downloadedFilePath
+        val file = if (path.isNotBlank()) File(path) else downloadManager.getVerifiedApkFile(manifest)
+        return InPlaceApkInstaller.installVerifiedApk(appContext, file, manifest)
+    }
+
+    fun remindMeLater() {
+        store.remindLater(24)
+        _lastCheckError.value = ""
+    }
+
+    fun setAutoCheckEnabled(enabled: Boolean) {
+        store.setAutoCheckEnabled(enabled)
+        if (enabled) {
+            UpdateCheckWorker.schedulePeriodic(appContext, store.currentSettings().checkIntervalHours)
+        } else {
+            UpdateCheckWorker.cancelPeriodic(appContext)
+        }
+    }
+}

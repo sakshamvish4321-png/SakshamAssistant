@@ -27,6 +27,8 @@ import com.cailin.assistant.data.DiagnosticEvent
 import com.cailin.assistant.data.LlmProviderType
 import com.cailin.assistant.data.LlmRouterConfig
 import com.cailin.assistant.data.VoiceEnginePolicy
+import com.cailin.assistant.service.AccessibilityServiceStatus
+import com.cailin.assistant.service.AssistantControlState
 import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
@@ -66,6 +68,15 @@ fun ControlCenterScreen(
     onToggleReducedMotion: (Boolean) -> Unit,
     onOpenWakeWordSettings: () -> Unit,
     onOpenPersonalization: () -> Unit,
+    controlState: AssistantControlState = AssistantControlState(),
+    onStopAiProcessing: () -> Unit = {},
+    onToggleVoicePause: () -> Unit = {},
+    onToggleAutomationPause: () -> Unit = {},
+    onResumeAssistant: () -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onOpenReliabilityDashboard: () -> Unit = {},
+    onOpenUpdateCenter: () -> Unit = {},
+    onOpenCallScreen: () -> Unit = {},
     onClearDiagnostics: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -117,8 +128,33 @@ fun ControlCenterScreen(
             StatusMetricRow("wake word", if (wakeStatus.running) wakeStatus.statusText else "paused (${wakeStatus.statusText})", if (wakeStatus.running) palette.accent else palette.secondary)
             StatusMetricRow("microphone", if (hasMicPermission) "granted" else "missing", if (hasMicPermission) palette.foreground else palette.accent)
             StatusMetricRow("background service", if (serviceRunning) "running" else "stopped", if (serviceRunning) palette.accent else palette.secondary)
+            StatusMetricRow("accessibility", controlState.accessibilityStatus.label, if (controlState.accessibilityStatus == AccessibilityServiceStatus.CONNECTED) palette.foreground else palette.accent)
+            StatusMetricRow("automation", controlState.automationStatusLabel(), if (controlState.canAutomate()) palette.foreground else palette.secondary)
             StatusMetricRow("network", if (isOnline) "online" else "offline", palette.foreground)
             StatusMetricRow("ai model", "${routerConfig.preferredProvider.label} · $activeModelLabel", palette.foreground)
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("stop ai", style = CailinTextStyles.actionMono, color = palette.foreground, modifier = Modifier.clickable { onStopAiProcessing() })
+            Text(if (controlState.voiceListeningPaused) "resume voice" else "pause voice", style = CailinTextStyles.actionMono, color = palette.secondary, modifier = Modifier.clickable { onToggleVoicePause() })
+            Text(if (controlState.automationPaused) "resume auto" else "pause auto", style = CailinTextStyles.actionMono, color = palette.secondary, modifier = Modifier.clickable { onToggleAutomationPause() })
+            Text("resume all", style = CailinTextStyles.actionMono, color = palette.accent, modifier = Modifier.clickable { onResumeAssistant() })
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("reliability dashboard", style = CailinTextStyles.actionMono, color = palette.accent, modifier = Modifier.clickable { onOpenReliabilityDashboard() })
+            Text("call screen", style = CailinTextStyles.actionMono, color = palette.foreground, modifier = Modifier.clickable { onOpenCallScreen() })
+            Text("updates", style = CailinTextStyles.actionMono, color = palette.foreground, modifier = Modifier.clickable { onOpenUpdateCenter() })
+        }
+        if (controlState.accessibilityStatus != AccessibilityServiceStatus.CONNECTED) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "accessibility unavailable -> open android accessibility settings",
+                style = CailinTextStyles.actionMono,
+                color = palette.accent,
+                modifier = Modifier.clickable { onOpenAccessibilitySettings() }
+            )
         }
 
         Spacer(modifier = Modifier.height(10.dp))

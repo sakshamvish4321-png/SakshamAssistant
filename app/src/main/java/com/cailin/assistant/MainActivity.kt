@@ -29,6 +29,10 @@ import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.toArgb
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.cailin.assistant.assistant.CalendarHelper
+import com.cailin.assistant.call.CallScreenActivity
+import com.cailin.assistant.call.ContactsHelper
+import com.cailin.assistant.call.FloatingDuringCallOverlayService
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.data.ThemePreset
@@ -39,6 +43,8 @@ import com.cailin.assistant.service.CailinAccessibilityService
 import com.cailin.assistant.service.CailinController
 import com.cailin.assistant.service.CailinForegroundService
 import com.cailin.assistant.service.CailinNotificationListener
+import com.cailin.assistant.update.InPlaceApkInstaller
+import com.cailin.assistant.update.UpdateCheckWorker
 import com.cailin.assistant.ui.home.HomeScreen
 import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.ui.orb.SakuraPerformanceMode
@@ -70,6 +76,19 @@ class MainActivity : FragmentActivity() {
     private var sharedTextState = mutableStateOf("")
     private var openWorkspaceFromShare = mutableStateOf(false)
     private var lockscreenAssistActiveState = mutableStateOf(false)
+    private var openUpdateCenterFromNotif = mutableStateOf(false)
+
+    private val defaultDialerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        controller.callStateManager.refreshDefaultDialerStatus()
+    }
+
+    private val extraPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        controller.callStateManager.refreshPermissionsAndRegisterTelephony()
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -137,6 +156,7 @@ class MainActivity : FragmentActivity() {
         requestInitialPermissionsIfNeeded()
         handleShareIntent(intent)
         handleLockscreenAssistIntent(intent)
+        handleUpdateNotificationIntent(intent)
 
         setContent {
             val darkTheme by controller.preferences.darkTheme.collectAsState()
@@ -173,8 +193,25 @@ class MainActivity : FragmentActivity() {
             val routerConfig by controller.llmProviderStore.config.collectAsState()
             val diagnostics by DiagnosticLogger.events.collectAsState()
 
+            val controlState by controller.accessibilityStateManager.controlState.collectAsState()
+            val callSnapshot by controller.callStateManager.callSnapshot.collectAsState()
+            val isDefaultDialer by controller.callStateManager.isDefaultDialer.collectAsState()
+            val inCallServiceConnected by controller.callStateManager.inCallServiceConnected.collectAsState()
+
+            val installedVersionInfo by controller.otaUpdateCoordinator.installedInfo.collectAsState()
+            val updateSettings by controller.otaUpdateCoordinator.store.settings.collectAsState()
+            val latestManifest by controller.otaUpdateCoordinator.store.latestManifest.collectAsState()
+            val updateAvailable by controller.otaUpdateCoordinator.updateAvailable.collectAsState()
+            val mandatoryUpdate by controller.otaUpdateCoordinator.mandatoryUpdate.collectAsState()
+            val updateDownloadState by controller.otaUpdateCoordinator.downloadManager.state.collectAsState()
+            val installSessionStatus by InPlaceApkInstaller.installStatus.collectAsState()
+            val lastUpdateError by controller.otaUpdateCoordinator.lastCheckError.collectAsState()
+            val updateHistory by controller.otaUpdateCoordinator.store.history.collectAsState()
+
             var screen by remember { mutableStateOf(AppScreen.HOME) }
             var openControlCenterDirect by remember { mutableStateOf(false) }
+            var openUpdateCenterDirect by remember { mutableStateOf(false) }
+            var openReliabilityDirect by remember { mutableStateOf(false) }
             val needsBatteryPrompt = !batteryPromptShown && !isIgnoringBatteryOptimizations()
             val isLocked by isAppLockedState
             val lockError by lockErrorState
@@ -182,11 +219,22 @@ class MainActivity : FragmentActivity() {
             val sharedAttachments by sharedAttachmentsState
             val sharedText by sharedTextState
             val openWorkspaceShare by openWorkspaceFromShare
+            val openUpdateFromNotif by openUpdateCenterFromNotif
 
             LaunchedEffect(openWorkspaceShare) {
                 if (openWorkspaceShare) {
                     screen = AppScreen.WORKSPACE
                     openWorkspaceFromShare.value = false
+                }
+            }
+
+            LaunchedEffect(openUpdateFromNotif) {
+                if (openUpdateFromNotif) {
+                    openUpdateCenterDirect = true
+                    openControlCenterDirect = false
+                    openReliabilityDirect = false
+                    screen = AppScreen.SETTINGS
+                    openUpdateCenterFromNotif.value = false
                 }
             }
 
@@ -263,17 +311,46 @@ class MainActivity : FragmentActivity() {
                                     sessionsToday = sessionsToday,
                                     memoryCount = memories.size,
                                     customCommands = customCommands,
+                                    accessibilityWarning = controlState.manuallyDisabledWarning,
+                                    activeCallLabel = if (callSnapshot.phase.isOngoingOrRinging()) {
+                                        "call: ${callSnapshot.bestCallerTitle()} · ${callSnapshot.formattedDuration()}"
+                                    } else {
+                                        ""
+                                    },
+                                    updateAvailableLabel = if (updateAvailable && latestManifest != null) {
+                                        "update v${latestManifest!!.latestVersionName} ->"
+                                    } else {
+                                        ""
+                                    },
+                                    onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                                    onOpenCallScreen = { openCallScreen() },
+                                    onOpenUpdateCenter = {
+                                        openUpdateCenterDirect = true
+                                        openControlCenterDirect = false
+                                        openReliabilityDirect = false
+                                        screen = AppScreen.SETTINGS
+                                    },
+                                    onOpenReliability = {
+                                        openReliabilityDirect = true
+                                        openControlCenterDirect = false
+                                        openUpdateCenterDirect = false
+                                        screen = AppScreen.SETTINGS
+                                    },
                                     onRunCommand = { cmd -> controller.executeCustomCommand(cmd) },
                                     onTogglePrivateMode = {
                                         controller.securityStore.setPrivateMode(!security.privateMode)
                                     },
                                     onOpenControlCenter = {
                                         openControlCenterDirect = true
+                                        openUpdateCenterDirect = false
+                                        openReliabilityDirect = false
                                         screen = AppScreen.SETTINGS
                                     },
                                     onOpenWorkspace = { screen = AppScreen.WORKSPACE },
                                     onOpenSettings = {
                                         openControlCenterDirect = false
+                                        openUpdateCenterDirect = false
+                                        openReliabilityDirect = false
                                         screen = AppScreen.SETTINGS
                                     },
                                     onOrbTap = {
@@ -311,6 +388,8 @@ class MainActivity : FragmentActivity() {
                                     },
                                     onBack = {
                                         openControlCenterDirect = false
+                                        openUpdateCenterDirect = false
+                                        openReliabilityDirect = false
                                         screen = AppScreen.HOME
                                     },
                                     onSaveApiKey = { controller.saveApiKey(it) },
@@ -454,6 +533,102 @@ class MainActivity : FragmentActivity() {
                                         }
                                     },
                                     startInControlCenter = openControlCenterDirect,
+                                    startInUpdateCenter = openUpdateCenterDirect,
+                                    startInReliability = openReliabilityDirect,
+                                    controlState = controlState,
+                                    callSnapshot = callSnapshot,
+                                    callControlMode = controller.callStateManager.getControlMode(),
+                                    isDefaultDialer = isDefaultDialer,
+                                    inCallServiceConnected = inCallServiceConnected,
+                                    hasPhonePermissions = controller.callStateManager.hasPhoneStatePermission() &&
+                                        controller.callStateManager.hasCallPhonePermission() &&
+                                        controller.callStateManager.hasAnswerCallsPermission(),
+                                    hasContactsPermission = ContactsHelper.hasContactsPermission(this@MainActivity),
+                                    hasCalendarPermission = CalendarHelper.hasCalendarPermission(this@MainActivity),
+                                    hasNotificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        true
+                                    },
+                                    hasNotificationListener = CailinNotificationListener.isEnabled(this@MainActivity),
+                                    hasOverlayPermission = FloatingDuringCallOverlayService.canDrawOverlays(this@MainActivity),
+                                    onStopAiProcessing = { controller.stopAiProcessing() },
+                                    onToggleVoicePause = {
+                                        controller.pauseVoiceListening(!controlState.voiceListeningPaused)
+                                    },
+                                    onToggleAutomationPause = {
+                                        controller.pauseAutomation(!controlState.automationPaused)
+                                    },
+                                    onResumeAssistant = { controller.resumeAssistant() },
+                                    onRequestPhonePermissions = {
+                                        extraPermissionsLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.READ_PHONE_STATE,
+                                                Manifest.permission.CALL_PHONE,
+                                                Manifest.permission.ANSWER_PHONE_CALLS,
+                                                Manifest.permission.READ_CONTACTS
+                                            )
+                                        )
+                                    },
+                                    onRequestDefaultDialer = {
+                                        val req = controller.callStateManager.createDefaultDialerRequestIntent()
+                                        if (req != null) runCatching { defaultDialerLauncher.launch(req) }
+                                    },
+                                    onRequestNotificationPermission = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                                        }
+                                    },
+                                    onOpenNotificationListenerSettings = {
+                                        runCatching {
+                                            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                        }
+                                    },
+                                    onOpenOverlaySettings = {
+                                        runCatching {
+                                            startActivity(
+                                                Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:$packageName")
+                                                )
+                                            )
+                                        }
+                                    },
+                                    onRequestCalendarPermission = {
+                                        extraPermissionsLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR))
+                                    },
+                                    onSelectDuringCallVoicePolicy = {
+                                        controller.accessibilityStateManager.setDuringCallVoicePolicy(it)
+                                    },
+                                    onOpenCallScreen = { openCallScreen() },
+                                    installedVersionInfo = installedVersionInfo,
+                                    updateSettings = updateSettings,
+                                    latestManifest = latestManifest,
+                                    updateAvailable = updateAvailable,
+                                    mandatoryUpdate = mandatoryUpdate,
+                                    updateDownloadState = updateDownloadState,
+                                    installSessionStatus = installSessionStatus,
+                                    lastUpdateError = lastUpdateError,
+                                    downloadDirectoryPath = controller.otaUpdateCoordinator.downloadManager.getDownloadDirectory().absolutePath,
+                                    canRequestPackageInstalls = InPlaceApkInstaller.canRequestPackageInstalls(this@MainActivity),
+                                    updateHistory = updateHistory,
+                                    migrationOutcome = controller.migrationOutcome,
+                                    onCheckUpdates = { controller.otaUpdateCoordinator.checkForUpdates(manual = true) },
+                                    onStartOrResumeUpdateDownload = { controller.otaUpdateCoordinator.startOrResumeDownload() },
+                                    onPauseUpdateDownload = { controller.otaUpdateCoordinator.pauseDownload() },
+                                    onCancelUpdateDownload = { controller.otaUpdateCoordinator.cancelDownload() },
+                                    onInstallUpdate = { controller.otaUpdateCoordinator.installDownloadedUpdate() },
+                                    onRemindUpdateLater = { controller.otaUpdateCoordinator.remindMeLater() },
+                                    onOpenUnknownAppsSettings = {
+                                        runCatching {
+                                            startActivity(InPlaceApkInstaller.createUnknownSourcesSettingsIntent(this@MainActivity))
+                                        }
+                                    },
+                                    onToggleAutoUpdateCheck = { controller.otaUpdateCoordinator.setAutoCheckEnabled(it) },
+                                    onToggleWifiOnlyUpdate = { controller.otaUpdateCoordinator.store.setWifiOnlyDownload(it) },
+                                    onToggleUpdateNotifications = { controller.otaUpdateCoordinator.store.setNotificationsEnabled(it) },
+                                    onSelectUpdateSourceType = { controller.otaUpdateCoordinator.store.setSourceType(it) },
+                                    onSaveCustomUpdateUrl = { controller.otaUpdateCoordinator.store.setCustomManifestUrl(it) },
                                     wakeWordConfig = wakeWordConfig,
                                     wakeEngineStatus = wakeStatus,
                                     orbState = orbState,
@@ -551,6 +726,19 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         handleShareIntent(intent)
         handleLockscreenAssistIntent(intent)
+        handleUpdateNotificationIntent(intent)
+    }
+
+    private fun handleUpdateNotificationIntent(incoming: Intent?) {
+        if (incoming?.action == UpdateCheckWorker.ACTION_OPEN_UPDATE_CENTER) {
+            openUpdateCenterFromNotif.value = true
+        }
+    }
+
+    private fun openCallScreen() {
+        runCatching {
+            startActivity(Intent(this, CallScreenActivity::class.java))
+        }
     }
 
     private fun handleLockscreenAssistIntent(incoming: Intent?) {
@@ -615,6 +803,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        controller.accessibilityStateManager.refreshAccessibilityStatus("activity_resume")
+        controller.callStateManager.refreshPermissionsAndRegisterTelephony()
         val sec = controller.securityStore.current()
         if (!biometricInFlight &&
             sec.biometricLockEnabled &&

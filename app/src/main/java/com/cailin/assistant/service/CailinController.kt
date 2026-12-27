@@ -10,8 +10,23 @@ import com.cailin.assistant.ai.ChatTurnInput
 import com.cailin.assistant.ai.LlmReply
 import com.cailin.assistant.ai.MediaAttachmentPayload
 import com.cailin.assistant.ai.MultiLlmRouter
+import com.cailin.assistant.assistant.AssistantTaskRequest
+import com.cailin.assistant.assistant.CalculatorEngine
+import com.cailin.assistant.assistant.CalendarHelper
+import com.cailin.assistant.assistant.CallNotesStore
+import com.cailin.assistant.assistant.DuringCallTaskEngine
+import com.cailin.assistant.assistant.DuringCallTaskType
+import com.cailin.assistant.assistant.MessageDraftStore
+import com.cailin.assistant.assistant.TaskRunOutcome
 import com.cailin.assistant.audio.ChimePlayer
 import com.cailin.assistant.audio.VoicePreviewPlayer
+import com.cailin.assistant.call.CallPhase
+import com.cailin.assistant.call.CallStateManager
+import com.cailin.assistant.call.CallVoiceActionType
+import com.cailin.assistant.call.CallVoiceCommandParser
+import com.cailin.assistant.call.ContactsHelper
+import com.cailin.assistant.call.DuringCallVoicePolicy
+import com.cailin.assistant.call.FloatingDuringCallOverlayService
 import com.cailin.assistant.data.ApiKeyStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
@@ -19,15 +34,18 @@ import com.cailin.assistant.data.ChatHistoryStore
 import com.cailin.assistant.data.CommandActionType
 import com.cailin.assistant.data.CustomCommand
 import com.cailin.assistant.data.DataBackupManager
+import com.cailin.assistant.data.DataMigrationManager
 import com.cailin.assistant.data.DeletionScope
 import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.data.EncryptedVault
 import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.MemoryStore
+import com.cailin.assistant.data.MigrationOutcome
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
 import com.cailin.assistant.data.VoicePrintStore
 import com.cailin.assistant.data.WakeWordStore
+import com.cailin.assistant.update.OtaUpdateCoordinator
 import com.cailin.assistant.wake.WakeEngineStatus
 import com.cailin.assistant.dev.DeveloperIntelligence
 import com.cailin.assistant.engine.NetworkMonitor
@@ -76,6 +94,19 @@ class CailinController private constructor(context: Context) {
     val chatHistoryStore = ChatHistoryStore(encryptedVault, securityStore, memoryStore)
     val reminderStore = ReminderStore(appContext, encryptedVault)
     val workflowStore = WorkflowAndSchedulerStore(appContext, encryptedVault)
+    val callNotesStore = CallNotesStore(encryptedVault)
+    val messageDraftStore = MessageDraftStore(encryptedVault)
+    val callStateManager = CallStateManager.get(appContext)
+    val accessibilityStateManager = AccessibilityStateManager.get(appContext)
+    val otaUpdateCoordinator = OtaUpdateCoordinator(appContext, scope, encryptedVault)
+    val migrationOutcome: MigrationOutcome = DataMigrationManager.runMigrationsIfNeeded(
+        context = appContext,
+        preferences = preferences,
+        memoryStore = memoryStore,
+        wakeWordStore = wakeWordStore,
+        callNotesStore = callNotesStore,
+        updateStore = otaUpdateCoordinator.store
+    )
     val networkMonitor = NetworkMonitor(appContext)
     val multiLlmRouter = MultiLlmRouter(
         apiKeyStore = apiKeyStore,
@@ -117,8 +148,15 @@ class CailinController private constructor(context: Context) {
         unlockHelper = unlockHelper,
         recentPcmProvider = {
             if (::liveSession.isInitialized) liveSession.getRecentMicPcm() else ByteArray(0)
-        }
+        },
+        callStateManager = callStateManager,
+        callNotesStore = callNotesStore,
+        messageDraftStore = messageDraftStore
     )
+
+    val duringCallTaskEngine: DuringCallTaskEngine = DuringCallTaskEngine(scope) { req, onProgress ->
+        executeDuringCallTask(req, onProgress)
+    }
     private val voicePreviewPlayer = VoicePreviewPlayer(appContext, scope)
 
     private val _orbState = MutableStateFlow(OrbState.STANDBY)
@@ -181,16 +219,35 @@ class CailinController private constructor(context: Context) {
             },
             onTaskActiveChanged = { running ->
                 _taskActive.value = running
+                accessibilityStateManager.setAiProcessingActive(running)
             },
             onEnded = {
                 synchronized(micTransitionLock) {
                     liveSessionActive = false
                 }
+                accessibilityStateManager.setAiProcessingActive(false)
                 _orbState.value = OrbState.STANDBY
                 refreshStatusText()
                 ensureWakeWordState()
             }
         )
+        callStateManager.addCallStateListener { snap ->
+            val ongoing = snap.phase.isOngoingOrRinging()
+            accessibilityStateManager.setDuringCallModeActive(ongoing)
+            ChimePlayer.suppressedForCall = ongoing
+            if (ongoing) {
+                voicePreviewPlayer.stop()
+                if (snap.phase == CallPhase.ACTIVE && liveSessionActive) {
+                    // Never speak over an active cellular conversation.
+                    liveSession.requestStop()
+                }
+                ensureWakeWordState()
+            } else if (snap.phase == CallPhase.IDLE || snap.phase == CallPhase.DISCONNECTED) {
+                FloatingDuringCallOverlayService.stop(appContext)
+                ensureWakeWordState()
+            }
+        }
+        otaUpdateCoordinator.checkOnLaunchIfDue()
         refreshStatusText()
     }
 
@@ -259,7 +316,15 @@ class CailinController private constructor(context: Context) {
     fun ensureWakeWordState() {
         scope.launch {
             synchronized(micTransitionLock) {
-                if (liveSessionActive || !preferences.isWakeWordEnabled() || !hasMicPermission()) {
+                val ctrl = accessibilityStateManager.controlState.value
+                val pauseForCall = callStateManager.isCallActiveOrRinging() &&
+                    ctrl.duringCallVoicePolicy == DuringCallVoicePolicy.PAUSE_ALL_VOICE
+                if (liveSessionActive ||
+                    !preferences.isWakeWordEnabled() ||
+                    !hasMicPermission() ||
+                    ctrl.voiceListeningPaused ||
+                    pauseForCall
+                ) {
                     wakeWordEngine.stop()
                     return@synchronized
                 }
@@ -427,16 +492,255 @@ class CailinController private constructor(context: Context) {
     }
 
     fun stopActiveSessionAndTasks() {
+        stopAiProcessing()
+    }
+
+    /**
+     * Separate Control 1: Stops AI processing, live voice, agent, and during-call task queue.
+     * NEVER disables the Android Accessibility Service.
+     */
+    fun stopAiProcessing() {
         toolDispatcher.cancelAll()
+        agentEngine.cancel()
+        duringCallTaskEngine.cancelAllActive()
         voicePreviewPlayer.stop()
         liveSession.requestStop()
         synchronized(micTransitionLock) {
             liveSessionActive = false
         }
+        accessibilityStateManager.markAiProcessingStopped()
         _orbState.value = OrbState.STANDBY
         _taskActive.value = false
         refreshStatusText()
         ensureWakeWordState()
+    }
+
+    /**
+     * Separate Control 2: Pause / Resume Voice Listening without disabling Accessibility.
+     */
+    fun pauseVoiceListening(paused: Boolean = true) {
+        accessibilityStateManager.setVoiceListeningPaused(paused)
+        if (paused) {
+            synchronized(micTransitionLock) { wakeWordEngine.stop() }
+            if (liveSessionActive) liveSession.requestStop()
+        } else {
+            ensureWakeWordState()
+        }
+    }
+
+    /**
+     * Separate Control 3: Software pause for UI Automation without turning off Android Accessibility.
+     */
+    fun pauseAutomation(paused: Boolean = true) {
+        accessibilityStateManager.setAutomationPaused(paused)
+        if (paused) toolDispatcher.cancelAll()
+    }
+
+    /**
+     * Separate Control 4: Resume Assistant voice listening and UI automation.
+     */
+    fun resumeAssistant() {
+        accessibilityStateManager.resumeAssistant()
+        ensureWakeWordState()
+    }
+
+    fun executeVoiceCallCommand(utterance: String, userConfirmed: Boolean = false): String {
+        val parsed = CallVoiceCommandParser.parse(utterance) ?: return "Command not recognized."
+        if (parsed.requiresConfirmation && !userConfirmed && securityStore.current().confirmCalls) {
+            return "Confirmation required: ${parsed.confirmationPrompt}"
+        }
+        return when (parsed.action) {
+            CallVoiceActionType.ANSWER_CALL -> callStateManager.answerIncomingCall().message
+            CallVoiceActionType.REJECT_CALL -> callStateManager.rejectIncomingCall().message
+            CallVoiceActionType.END_CALL -> callStateManager.endActiveCall().message
+            CallVoiceActionType.SPEAKER_ON -> callStateManager.setSpeakerphone(true).message
+            CallVoiceActionType.SPEAKER_OFF -> callStateManager.setSpeakerphone(false).message
+            CallVoiceActionType.MUTE_MIC -> callStateManager.setMicrophoneMuted(true).message
+            CallVoiceActionType.UNMUTE_MIC -> callStateManager.setMicrophoneMuted(false).message
+            CallVoiceActionType.HOLD_CALL -> callStateManager.holdCall().message
+            CallVoiceActionType.RESUME_CALL -> callStateManager.resumeCall().message
+            CallVoiceActionType.OPEN_CONTACTS -> {
+                if (ContactsHelper.openContactsApp(appContext)) "Opened contacts" else "Could not open contacts"
+            }
+            CallVoiceActionType.CALL_CONTACT -> {
+                val matches = ContactsHelper.searchContacts(appContext, parsed.targetQuery, 5)
+                when {
+                    matches.isEmpty() -> "No contact found matching '${parsed.targetQuery}'"
+                    matches.size > 1 -> "Multiple contacts match '${parsed.targetQuery}': ${matches.take(3).joinToString { it.displayName }}"
+                    else -> callStateManager.placeOutgoingCall(matches.first().phoneNumber, matches.first().displayName).message
+                }
+            }
+            CallVoiceActionType.CREATE_REMINDER -> {
+                val title = parsed.targetQuery.ifBlank { "Follow up after call" }
+                val item = reminderStore.addReminder(title, 15L)
+                if (item != null) "Reminder saved: ${item.title}" else "Could not save reminder"
+            }
+            CallVoiceActionType.CREATE_NOTE -> {
+                val caller = callStateManager.callSnapshot.value.let {
+                    if (it.phase.isOngoingOrRinging()) it.bestCallerTitle() else ""
+                }
+                val note = callNotesStore.addNote(parsed.targetQuery, callerContext = caller)
+                if (note != null) "Note saved: ${note.title}" else "Provide note text"
+            }
+            CallVoiceActionType.CHECK_CALENDAR -> {
+                val events = CalendarHelper.getUpcomingEvents(appContext, 48, 4)
+                if (events.isEmpty()) "No upcoming events found or calendar permission missing."
+                else events.joinToString("; ") { "${it.formattedWindow()} ${it.title}" }
+            }
+            CallVoiceActionType.CALCULATE -> {
+                val calc = CalculatorEngine.evaluate(parsed.targetQuery)
+                if (calc.ok) "= ${calc.formatted}" else calc.error
+            }
+        }
+    }
+
+    fun runSilentDuringCallCommand(commandText: String): String {
+        val clean = commandText.trim()
+        if (clean.isEmpty()) return ""
+        val parsed = CallVoiceCommandParser.parse(clean)
+        if (parsed != null) {
+            return when (parsed.action) {
+                CallVoiceActionType.CREATE_NOTE -> {
+                    duringCallTaskEngine.enqueue(
+                        AssistantTaskRequest(
+                            type = DuringCallTaskType.CREATE_NOTE,
+                            title = "Save note",
+                            payload = parsed.targetQuery.ifBlank { clean },
+                            requiresApproval = false
+                        )
+                    )
+                    "Queued note task"
+                }
+                CallVoiceActionType.CREATE_REMINDER -> {
+                    duringCallTaskEngine.enqueue(
+                        AssistantTaskRequest(
+                            type = DuringCallTaskType.CREATE_REMINDER,
+                            title = "Save reminder",
+                            payload = parsed.targetQuery.ifBlank { clean },
+                            secondaryPayload = "15",
+                            requiresApproval = false
+                        )
+                    )
+                    "Queued reminder task"
+                }
+                CallVoiceActionType.CHECK_CALENDAR -> {
+                    duringCallTaskEngine.enqueue(
+                        AssistantTaskRequest(
+                            type = DuringCallTaskType.CHECK_CALENDAR,
+                            title = "Check upcoming calendar",
+                            payload = "48",
+                            requiresApproval = false
+                        )
+                    )
+                    "Checking calendar silently"
+                }
+                CallVoiceActionType.CALCULATE -> {
+                    val res = CalculatorEngine.evaluate(parsed.targetQuery)
+                    if (res.ok) "Result: ${res.formatted}" else res.error
+                }
+                else -> executeVoiceCallCommand(clean, userConfirmed = false)
+            }
+        }
+        val calc = CalculatorEngine.evaluate(clean)
+        if (calc.ok && clean.any { it in listOf('+', '-', '*', '/', '%') }) {
+            return "Result: ${calc.formatted}"
+        }
+        // Fallback: save as a note or queue open-app if asked
+        if (clean.lowercase().startsWith("open ")) {
+            val app = clean.substring(5).trim()
+            duringCallTaskEngine.enqueue(
+                AssistantTaskRequest(
+                    type = DuringCallTaskType.OPEN_APP,
+                    title = "Open $app",
+                    payload = app,
+                    requiresApproval = true
+                )
+            )
+            return "Approval needed in Tasks tab to open $app"
+        }
+        duringCallTaskEngine.enqueue(
+            AssistantTaskRequest(
+                type = DuringCallTaskType.CREATE_NOTE,
+                title = "Dictated call note",
+                payload = clean,
+                requiresApproval = false
+            )
+        )
+        return "Saved to during-call notes"
+    }
+
+    private suspend fun executeDuringCallTask(
+        req: AssistantTaskRequest,
+        onProgress: (Int) -> Unit
+    ): TaskRunOutcome {
+        onProgress(35)
+        return when (req.type) {
+            DuringCallTaskType.CREATE_NOTE -> {
+                val caller = callStateManager.callSnapshot.value.let {
+                    if (it.phase.isOngoingOrRinging()) it.bestCallerTitle() else ""
+                }
+                val note = callNotesStore.addNote(req.payload, callerContext = caller)
+                onProgress(95)
+                if (note != null) TaskRunOutcome(true, "Saved note '${note.title}'")
+                else TaskRunOutcome(false, "Note text was empty")
+            }
+            DuringCallTaskType.CREATE_REMINDER -> {
+                val mins = req.secondaryPayload.toLongOrNull()?.coerceAtLeast(1L) ?: 15L
+                val rem = reminderStore.addReminder(req.payload, mins)
+                onProgress(95)
+                if (rem != null) TaskRunOutcome(true, "Reminder set for $mins min")
+                else TaskRunOutcome(false, "Invalid reminder title")
+            }
+            DuringCallTaskType.SEARCH_CONTACTS -> {
+                val hits = ContactsHelper.searchContacts(appContext, req.payload, 6)
+                onProgress(95)
+                if (hits.isEmpty()) TaskRunOutcome(false, "No contacts matched '${req.payload}'")
+                else TaskRunOutcome(true, hits.joinToString { "${it.displayName}: ${it.phoneNumber}" })
+            }
+            DuringCallTaskType.CHECK_CALENDAR -> {
+                val hours = req.payload.toIntOrNull() ?: 48
+                val events = CalendarHelper.getUpcomingEvents(appContext, hours, 5)
+                onProgress(95)
+                if (!CalendarHelper.hasCalendarPermission(appContext)) {
+                    TaskRunOutcome(false, "Calendar permission not granted")
+                } else if (events.isEmpty()) {
+                    TaskRunOutcome(true, "No events in next ${hours}h")
+                } else {
+                    TaskRunOutcome(true, events.joinToString(" | ") { "${it.formattedWindow()} ${it.title}" })
+                }
+            }
+            DuringCallTaskType.CALCULATE -> {
+                val calc = CalculatorEngine.evaluate(req.payload)
+                onProgress(95)
+                if (calc.ok) TaskRunOutcome(true, "= ${calc.formatted}")
+                else TaskRunOutcome(false, calc.error)
+            }
+            DuringCallTaskType.OPEN_APP -> {
+                val res = toolDispatcher.dispatch(
+                    "open_app",
+                    JsonObject().apply { addProperty("app_name", req.payload) },
+                    onVoiceSwitchRequested = {}
+                )
+                onProgress(95)
+                val ok = res.get("ok")?.asBoolean == true
+                val msg = res.get("message")?.asString ?: res.get("hint")?.asString ?: "Done"
+                TaskRunOutcome(ok, msg)
+            }
+            DuringCallTaskType.PREPARE_MESSAGE_DRAFT -> {
+                val draft = messageDraftStore.createDraft(req.payload, req.payload, req.secondaryPayload)
+                onProgress(95)
+                if (draft != null) TaskRunOutcome(true, "Draft saved for ${draft.recipientName} (not sent)")
+                else TaskRunOutcome(false, "Could not create draft")
+            }
+            DuringCallTaskType.UI_AUTOMATION -> {
+                if (!accessibilityStateManager.canAutomate()) {
+                    TaskRunOutcome(false, "Automation unavailable or paused")
+                } else {
+                    onProgress(95)
+                    TaskRunOutcome(true, "UI step ready: ${req.payload}")
+                }
+            }
+        }
     }
 
     fun toggleSessionOnOrbTap() {

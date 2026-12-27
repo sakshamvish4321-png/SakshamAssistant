@@ -34,7 +34,8 @@ object ToolSchemas {
                         "label" to prop("string", "Exact label of that element"),
                         "text" to prop("string", "Text to type"),
                         "submit" to prop("boolean", "Submit/search after typing"),
-                        "clear_first" to prop("boolean", "Clear existing text before typing")
+                        "clear_first" to prop("boolean", "Clear existing text before typing"),
+                        "user_confirmed" to prop("boolean", "True only after user confirmed form submission")
                     ),
                     required = listOf("number", "label", "text")
                 )
@@ -380,6 +381,88 @@ object ToolSchemas {
                     "Trigger a saved smart multi-step workflow by name.",
                     mapOf("name" to prop("string", "Workflow name or trigger")),
                     required = listOf("name")
+                )
+            )
+            // Smart Call Management & During-Call Assistant tools
+            add(fn("get_call_state", "Get current phone call phase, caller info, duration, mute, speaker, and hold support.", emptyMap()))
+            add(fn("answer_call", "Answer an incoming ringing phone call.", emptyMap()))
+            add(
+                fn(
+                    "reject_call",
+                    "Reject an incoming ringing phone call after user confirmation.",
+                    mapOf("user_confirmed" to prop("boolean", "True after user asked or confirmed rejecting the call"))
+                )
+            )
+            add(
+                fn(
+                    "end_call",
+                    "End the active phone call after user confirmation.",
+                    mapOf("user_confirmed" to prop("boolean", "True after user asked or confirmed ending the call"))
+                )
+            )
+            add(
+                fn(
+                    "set_call_speaker",
+                    "Turn call speakerphone on or off.",
+                    mapOf("on" to prop("boolean", "True for speakerphone, false for earpiece")),
+                    required = listOf("on")
+                )
+            )
+            add(
+                fn(
+                    "set_call_mute",
+                    "Mute or unmute the microphone during an active call.",
+                    mapOf("muted" to prop("boolean", "True to mute microphone, false to unmute")),
+                    required = listOf("muted")
+                )
+            )
+            add(fn("hold_call", "Put the active call on hold where supported.", emptyMap()))
+            add(fn("resume_call", "Resume a held call where supported.", emptyMap()))
+            add(
+                fn(
+                    "search_contacts",
+                    "Search saved contacts by name or phone number.",
+                    mapOf("query" to prop("string", "Contact name or partial number")),
+                    required = listOf("query")
+                )
+            )
+            add(fn("open_contacts", "Open the device Contacts app.", emptyMap()))
+            add(
+                fn(
+                    "create_note",
+                    "Save a quick encrypted note (including during an active call).",
+                    mapOf(
+                        "content" to prop("string", "Note content"),
+                        "title" to prop("string", "Optional short title")
+                    ),
+                    required = listOf("content")
+                )
+            )
+            add(fn("list_notes", "List recent saved notes.", emptyMap()))
+            add(
+                fn(
+                    "check_calendar",
+                    "Check upcoming calendar events when Calendar permission is granted.",
+                    mapOf("hours_ahead" to prop("integer", "Lookahead hours (1 to 168)"))
+                )
+            )
+            add(
+                fn(
+                    "calculate",
+                    "Evaluate an arithmetic math expression silently.",
+                    mapOf("expression" to prop("string", "Arithmetic expression like (1250 * 0.18) + 40")),
+                    required = listOf("expression")
+                )
+            )
+            add(
+                fn(
+                    "prepare_message_draft",
+                    "Save a message draft locally without automatically sending it.",
+                    mapOf(
+                        "recipient" to prop("string", "Contact name or number"),
+                        "message" to prop("string", "Draft message text")
+                    ),
+                    required = listOf("recipient", "message")
                 )
             )
             add(
