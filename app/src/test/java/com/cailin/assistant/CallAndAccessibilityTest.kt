@@ -10,6 +10,7 @@ import com.cailin.assistant.call.ActiveCallSnapshot
 import com.cailin.assistant.call.CallPhase
 import com.cailin.assistant.call.CallVoiceActionType
 import com.cailin.assistant.call.CallVoiceCommandParser
+import com.cailin.assistant.data.ThemePreset
 import com.cailin.assistant.service.AccessibilityServiceStatus
 import com.cailin.assistant.service.AssistantControlState
 import kotlinx.coroutines.CoroutineScope
@@ -114,6 +115,23 @@ class CallAndAccessibilityTest {
             accessibilityStatus = AccessibilityServiceStatus.MANUALLY_DISABLED
         )
         assertFalse(disabledInSettings.canAutomate())
+        assertTrue(ThemePreset.LIQUID_SAKURA_CYAN.isDark)
+        assertEquals(0xFFFF8FAB, ThemePreset.LIQUID_SAKURA_CYAN.accentHex)
+    }
+
+    private suspend fun waitForTaskStatus(
+        engine: DuringCallTaskEngine,
+        taskId: String,
+        expected: AssistantTaskStatus,
+        timeoutMs: Long = 3_000L
+    ): AssistantTaskStatus {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val status = engine.tasks.value.firstOrNull { it.id == taskId }?.status
+            if (status == expected) return status
+            delay(20)
+        }
+        return engine.tasks.value.first { it.id == taskId }.status
     }
 
     @Test
@@ -156,9 +174,8 @@ class CallAndAccessibilityTest {
             )
         )
 
-        delay(120)
+        assertEquals(AssistantTaskStatus.COMPLETED, waitForTaskStatus(engine, noteTask.id, AssistantTaskStatus.COMPLETED))
         val noteAfter = engine.tasks.value.first { it.id == noteTask.id }
-        assertEquals(AssistantTaskStatus.COMPLETED, noteAfter.status)
         assertEquals(100, noteAfter.progressPct)
 
         // Draft waiting for approval -> cancel it
@@ -169,11 +186,9 @@ class CallAndAccessibilityTest {
 
         // Approve openTask -> fails once, then retries and succeeds
         assertTrue(engine.approveTask(openTask.id))
-        delay(120)
-        assertEquals(AssistantTaskStatus.FAILED, engine.tasks.value.first { it.id == openTask.id }.status)
+        assertEquals(AssistantTaskStatus.FAILED, waitForTaskStatus(engine, openTask.id, AssistantTaskStatus.FAILED))
 
         assertTrue(engine.retryFailedTask(openTask.id))
-        delay(120)
-        assertEquals(AssistantTaskStatus.COMPLETED, engine.tasks.value.first { it.id == openTask.id }.status)
+        assertEquals(AssistantTaskStatus.COMPLETED, waitForTaskStatus(engine, openTask.id, AssistantTaskStatus.COMPLETED))
     }
 }

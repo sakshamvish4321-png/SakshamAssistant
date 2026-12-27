@@ -50,6 +50,7 @@ enum class ThemePreset(
     EMERALD("emerald", true, 0xFF050F0B, 0xFFECFDF5, 0xFF6FA38D, 0xFF183026, 0xFF34D399),
     AMBER("amber noir", true, 0xFF100B04, 0xFFFEF3C7, 0xFFA68B5B, 0xFF2E2212, 0xFFFBBF24),
     CRIMSON("crimson", true, 0xFF120609, 0xFFFFE4E6, 0xFFA86F7A, 0xFF30161D, 0xFFFB7185),
+    LIQUID_SAKURA_CYAN("liquid sakura cyan", true, 0xFF060810, 0xFFF7F9FC, 0xFF94A3B8, 0xFF1E293B, 0xFFFF8FAB),
     CUSTOM("custom accent", true, 0xFF000000, 0xFFFFFFFF, 0xFF808080, 0xFF262626, 0xFF38BDF8)
 }
 
@@ -87,10 +88,10 @@ data class CustomCommand(
 data class PersonalizationSettings(
     val personalityPreset: PersonalityPreset = PersonalityPreset.WARM_CONFIDENT,
     val customPersonalityPrompt: String = "",
-    val themePreset: ThemePreset = ThemePreset.OBSIDIAN,
-    val customAccentHex: String = "#38BDF8",
+    val themePreset: ThemePreset = ThemePreset.LIQUID_SAKURA_CYAN,
+    val customAccentHex: String = "#22D3EE",
     val orbStyle: OrbStyle = OrbStyle.CLASSIC,
-    val orbColorMode: OrbColorMode = OrbColorMode.MONOCHROME,
+    val orbColorMode: OrbColorMode = OrbColorMode.REACTIVE,
     val orbSpeedScale: Float = 1.0f,
     val customWakePhrases: List<String> = emptyList(),
     val keepDefaultWakeWords: Boolean = true,
@@ -241,7 +242,7 @@ class PersonalizationStore(
         ).forEach { vault.remove(it) }
 
         val defaultDark = preferences.isDarkTheme()
-        val defaultPreset = if (defaultDark) ThemePreset.OBSIDIAN else ThemePreset.PAPER
+        val defaultPreset = if (defaultDark) ThemePreset.LIQUID_SAKURA_CYAN else ThemePreset.PAPER
         _settings.value = PersonalizationSettings(themePreset = defaultPreset)
         _commands.value = emptyList()
     }
@@ -265,7 +266,7 @@ class PersonalizationStore(
 
     private fun loadSettings(): PersonalizationSettings {
         val themeName = vault.getString(KEY_THEME_PRESET, "")
-        val fallbackTheme = if (preferences.isDarkTheme()) ThemePreset.OBSIDIAN else ThemePreset.PAPER
+        val fallbackTheme = if (preferences.isDarkTheme()) ThemePreset.LIQUID_SAKURA_CYAN else ThemePreset.PAPER
         val themePreset = ThemePreset.entries.firstOrNull { it.name == themeName } ?: fallbackTheme
 
         val personalityName = vault.getString(KEY_PERSONALITY, PersonalityPreset.WARM_CONFIDENT.name)
@@ -277,8 +278,8 @@ class PersonalizationStore(
         } ?: OrbStyle.CLASSIC
 
         val orbColor = OrbColorMode.entries.firstOrNull {
-            it.name == vault.getString(KEY_ORB_COLOR, OrbColorMode.MONOCHROME.name)
-        } ?: OrbColorMode.MONOCHROME
+            it.name == vault.getString(KEY_ORB_COLOR, OrbColorMode.REACTIVE.name)
+        } ?: OrbColorMode.REACTIVE
 
         val wakeRaw = vault.getString(KEY_CUSTOM_WAKE, "")
         val customWake = runCatching {

@@ -53,6 +53,7 @@ import com.cailin.assistant.ui.settings.MinimalInputField
 import com.cailin.assistant.ui.settings.SectionLabel
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.liquidGlassSurface
 
 private enum class DuringCallTab(val label: String) {
     TASKS("tasks"),
@@ -150,8 +151,8 @@ fun CallScreenUi(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(hairline, palette.divider, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
+                    .liquidGlassSurface(shape = RoundedCornerShape(14.dp))
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
@@ -178,7 +179,10 @@ fun CallScreenUi(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(hairline, palette.divider, RoundedCornerShape(16.dp))
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(20.dp),
+                    highlight = callSnapshot.phase.isOngoingOrRinging()
+                )
                 .padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -372,14 +376,9 @@ private fun CallActionPill(
     onClick: () -> Unit
 ) {
     val palette = LocalCailinPalette.current
-    val hairline = with(LocalDensity.current) { 1.toDp() }
     Box(
         modifier = modifier
-            .border(
-                width = hairline,
-                color = if (highlight) palette.accent else palette.divider,
-                shape = CircleShape
-            )
+            .liquidGlassSurface(shape = CircleShape, highlight = highlight)
             .clickable { onClick() }
             .padding(vertical = 13.dp, horizontal = 10.dp),
         contentAlignment = Alignment.Center
@@ -387,7 +386,7 @@ private fun CallActionPill(
         Text(
             text = label,
             style = CailinTextStyles.actionMono,
-            color = if (highlight) palette.accent else palette.foreground,
+            color = if (highlight) palette.glowCyan else palette.foreground,
             textAlign = TextAlign.Center
         )
     }

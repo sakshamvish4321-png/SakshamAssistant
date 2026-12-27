@@ -1,5 +1,8 @@
 package com.cailin.assistant.ui.orb
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,8 +32,8 @@ private class ProjectedDot(
 )
 
 /**
- * Native 3D monochrome Fibonacci dot-sphere rendered with crisp Compose Canvas circles.
- * No glow, no blur, no gradients, no colors.
+ * Native 3D Fibonacci dot-sphere rendered with smooth 60fps Compose Canvas circles
+ * and reactive Sakura Pink + Cyan Glow blending.
  */
 @Composable
 fun CailinOrb(
@@ -39,12 +42,43 @@ fun CailinOrb(
     modifier: Modifier = Modifier,
     pulseEnabled: Boolean = true,
     orbStyle: OrbStyle = OrbStyle.CLASSIC,
-    orbColorMode: OrbColorMode = OrbColorMode.MONOCHROME,
+    orbColorMode: OrbColorMode = OrbColorMode.REACTIVE,
     speedScale: Float = 1.0f
 ) {
     val palette = LocalCailinPalette.current
     val basePoints = remember { FibonacciSphere.generate(700) }
     val projected = remember(basePoints) { Array(basePoints.size) { ProjectedDot() } }
+
+    val targetPrimaryDot = when (orbColorMode) {
+        OrbColorMode.MONOCHROME -> palette.foreground
+        OrbColorMode.ACCENT -> palette.sakuraPink
+        OrbColorMode.REACTIVE -> when (state) {
+            OrbState.STANDBY -> lerp(palette.sakuraPink, palette.foreground, 0.32f)
+            OrbState.LISTENING -> palette.glowCyan
+            OrbState.THINKING -> lerp(palette.glowCyan, palette.sakuraPink, 0.5f)
+            OrbState.SPEAKING -> palette.sakuraPink
+        }
+    }
+    val targetSecondaryDot = when (orbColorMode) {
+        OrbColorMode.MONOCHROME -> palette.foreground
+        OrbColorMode.ACCENT -> palette.glowCyan
+        OrbColorMode.REACTIVE -> when (state) {
+            OrbState.STANDBY -> palette.glowCyan
+            OrbState.LISTENING -> palette.sakuraPink
+            OrbState.THINKING -> palette.foreground
+            OrbState.SPEAKING -> palette.glowCyan
+        }
+    }
+    val smoothPrimaryDot by animateColorAsState(
+        targetValue = targetPrimaryDot,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "orb_primary_color"
+    )
+    val smoothSecondaryDot by animateColorAsState(
+        targetValue = targetSecondaryDot,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "orb_secondary_color"
+    )
 
     var angleY by remember { mutableFloatStateOf(0f) }
     var angleX by remember { mutableFloatStateOf(0.28f) }
@@ -172,19 +206,15 @@ fun CailinOrb(
             dot.alpha = (0.14f + depth01 * 0.86f) * smoothAlpha
         }
 
-        val dotColor = when (orbColorMode) {
-            OrbColorMode.MONOCHROME -> palette.foreground
-            OrbColorMode.ACCENT -> palette.accent
-            OrbColorMode.REACTIVE -> when (state) {
-                OrbState.STANDBY -> lerp(palette.secondary, palette.foreground, 0.35f)
-                OrbState.LISTENING -> palette.accent
-                OrbState.THINKING -> palette.foreground
-                OrbState.SPEAKING -> lerp(palette.accent, palette.foreground, 0.30f)
-            }
-        }
         val minDotScale = if (orbStyle == OrbStyle.MINIMAL) 0.68f else 1f
         for (i in projected.indices) {
             val dot = projected[i]
+            val blend = if (orbColorMode == OrbColorMode.MONOCHROME) {
+                0f
+            } else {
+                (sin(elapsedSec * 1.4f + i * 0.09f) * 0.5f + 0.5f).coerceIn(0f, 1f) * 0.55f
+            }
+            val dotColor = lerp(smoothPrimaryDot, smoothSecondaryDot, blend)
             drawCircle(
                 color = dotColor.copy(alpha = dot.alpha.coerceIn(0f, 1f)),
                 radius = (dot.radius * minDotScale).coerceAtLeast(0.75f),

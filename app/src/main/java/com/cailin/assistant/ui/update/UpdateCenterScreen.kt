@@ -33,6 +33,7 @@ import com.cailin.assistant.ui.settings.SectionLabel
 import com.cailin.assistant.ui.settings.ToggleLine
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.liquidGlassSurface
 import com.cailin.assistant.update.InstallSessionStatus
 import com.cailin.assistant.update.InstalledVersionInfo
 import com.cailin.assistant.update.UpdateDownloadState
@@ -115,7 +116,7 @@ fun UpdateCenterScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(hairline, palette.divider, RoundedCornerShape(12.dp))
+                .liquidGlassSurface(shape = RoundedCornerShape(16.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -151,11 +152,7 @@ fun UpdateCenterScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(
-                    hairline,
-                    if (updateAvailable) palette.accent else palette.divider,
-                    RoundedCornerShape(12.dp)
-                )
+                .liquidGlassSurface(shape = RoundedCornerShape(16.dp), highlight = updateAvailable)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {

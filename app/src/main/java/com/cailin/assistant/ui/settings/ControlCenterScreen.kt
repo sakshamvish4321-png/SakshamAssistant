@@ -32,6 +32,7 @@ import com.cailin.assistant.service.AssistantControlState
 import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.liquidGlassSurface
 import com.cailin.assistant.wake.WakeEngineStatus
 import java.util.Locale
 
@@ -120,7 +121,7 @@ fun ControlCenterScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(hairline, palette.divider, RoundedCornerShape(12.dp))
+                .liquidGlassSurface(shape = RoundedCornerShape(16.dp), highlight = serviceRunning)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {

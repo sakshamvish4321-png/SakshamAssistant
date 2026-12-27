@@ -113,28 +113,47 @@ fun SakuraPetalOverlay(
             val cy = h * curCenterYFrac
             val orbR = if (curOrbRadius > 10f) curOrbRadius else min(w, h) * 0.25f
 
-            // Soft translucent Sakura atmospheric glow behind central orb
+            // Soft translucent Sakura Pink + Cyan Glow atmospheric aura behind central orb
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFFFFB7C5).copy(alpha = engine.orbGlowAlpha * 0.45f),
-                        Color(0xFFF48FB1).copy(alpha = engine.orbGlowAlpha * 0.16f),
+                        Color(0xFF22D3EE).copy(alpha = engine.orbGlowAlpha * 0.28f),
+                        Color(0xFFFF8FAB).copy(alpha = engine.orbGlowAlpha * 0.42f),
+                        Color(0xFFF48FB1).copy(alpha = engine.orbGlowAlpha * 0.14f),
                         Color.Transparent
                     ),
                     center = Offset(cx, cy),
-                    radius = orbR * 1.95f
+                    radius = orbR * 2.15f
                 ),
-                radius = orbR * 1.95f,
+                radius = orbR * 2.15f,
                 center = Offset(cx, cy)
+            )
+
+            // Subtle liquid glass halo rim
+            drawCircle(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFFF8FAB).copy(alpha = engine.orbGlowAlpha * 0.48f),
+                        Color(0xFF22D3EE).copy(alpha = engine.orbGlowAlpha * 0.52f)
+                    )
+                ),
+                radius = orbR * (1.06f + curAudio * 0.08f),
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.6f)
             )
 
             // Wake-word circular energy pulse
             val pulse = engine.wakePulseProgress
             if (pulse > 0f) {
                 val pulseR = orbR * (0.45f + pulse * 1.55f)
-                val pulseAlpha = ((1f - pulse) * 0.72f).coerceIn(0f, 1f)
+                val pulseAlpha = ((1f - pulse) * 0.78f).coerceIn(0f, 1f)
                 drawCircle(
-                    color = Color(0xFFFFD6E0).copy(alpha = pulseAlpha),
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF22D3EE).copy(alpha = pulseAlpha),
+                            Color(0xFFFFB7C5).copy(alpha = pulseAlpha)
+                        )
+                    ),
                     radius = pulseR,
                     center = Offset(cx, cy),
                     style = Stroke(width = 3.5f * (1f - pulse * 0.5f))

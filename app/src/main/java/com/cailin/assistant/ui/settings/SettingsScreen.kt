@@ -1,9 +1,11 @@
 package com.cailin.assistant.ui.settings
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -183,7 +185,7 @@ fun SettingsScreen(
     onRequestCalendarPermission: () -> Unit = {},
     onSelectDuringCallVoicePolicy: (DuringCallVoicePolicy) -> Unit = {},
     onOpenCallScreen: () -> Unit = {},
-    installedVersionInfo: InstalledVersionInfo = InstalledVersionInfo("com.cailin.assistant", "5.0.0", 7L, emptyList()),
+    installedVersionInfo: InstalledVersionInfo = InstalledVersionInfo("com.cailin.assistant", "5.1.0", 8L, emptyList()),
     updateSettings: UpdateSettings = UpdateSettings(),
     latestManifest: UpdateManifest? = null,
     updateAvailable: Boolean = false,
@@ -282,8 +284,9 @@ fun SettingsScreen(
         AnimatedContent(
             targetState = page,
             transitionSpec = {
-                fadeIn(animationSpec = tween(220)) togetherWith
-                    fadeOut(animationSpec = tween(180))
+                (fadeIn(animationSpec = tween(250, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.988f, animationSpec = tween(250, easing = FastOutSlowInEasing))) togetherWith
+                    fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing))
             },
             label = "settings_nav"
         ) { target ->

@@ -1,5 +1,12 @@
 package com.cailin.assistant.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -30,6 +38,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -44,6 +55,7 @@ import com.cailin.assistant.ui.orb.SakuraPerformanceMode
 import com.cailin.assistant.ui.orb.SakuraPetalOverlay
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.liquidGlassSurface
 
 /**
  * Minimal monochrome home screen:
@@ -109,7 +121,20 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .background(
+                if (palette.isDark) {
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF0E172A),
+                            palette.background
+                        ),
+                        center = Offset(0.5f, 0.45f),
+                        radius = 1200f
+                    )
+                } else {
+                    Brush.verticalGradient(listOf(palette.background, palette.background))
+                }
+            )
             .systemBarsPadding()
             .onGloballyPositioned { coords ->
                 containerHeightPx = coords.size.height.toFloat()
@@ -298,23 +323,23 @@ fun HomeScreen(
             )
         }
 
-        if (dashboardEnabled && !debugVisible) {
+        AnimatedVisibility(
+            visible = dashboardEnabled && !debugVisible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 3 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 3 }
+        ) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(palette.background)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .liquidGlassSurface(shape = RoundedCornerShape(18.dp))
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(hairline)
-                        .background(palette.divider)
-                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -330,7 +355,7 @@ fun HomeScreen(
                         Text(
                             text = if (privateMode) "private:on" else "private:off",
                             style = CailinTextStyles.statusMono,
-                            color = if (privateMode) palette.accent else palette.secondary,
+                            color = if (privateMode) palette.glowCyan else palette.secondary,
                             modifier = Modifier.clickable { onTogglePrivateMode() }
                         )
                     }
@@ -422,18 +447,21 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(palette.background.copy(alpha = 0.94f))
-                    .padding(32.dp),
+                    .background(palette.background.copy(alpha = 0.86f))
+                    .padding(28.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(shape = RoundedCornerShape(20.dp), highlight = true)
+                        .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
                         text = "background listening",
                         style = CailinTextStyles.statusMono,
-                        color = palette.secondary
+                        color = palette.glowCyan
                     )
                     Text(
                         text = "allow unrestricted battery use so wake word keeps working when the screen is off.",
@@ -453,7 +481,7 @@ fun HomeScreen(
                         Text(
                             text = "allow",
                             style = CailinTextStyles.actionMono,
-                            color = palette.foreground,
+                            color = palette.accent,
                             modifier = Modifier
                                 .clickable(onClick = onAcceptBatteryPrompt)
                                 .padding(vertical = 8.dp)

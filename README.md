@@ -1,6 +1,6 @@
-# Cailin Voice Assistant (Android v5.0.0)
+# Cailin Voice Assistant (Android v5.1.0)
 
-Native Kotlin + Jetpack Compose Android AI assistant (`com.cailin.assistant`) featuring Smart Call Management & `InCallService`, Multilingual Call Voice Control, Silent During-Call Assistant & Task Engine, Persistent Accessibility Service & Separate Controls, Permissions & Reliability Dashboard, Smart OTA In-Place Auto-Update System, Sakura Petal Orbit Holographic Orb, Instant Wake Word & Voice Match, Ultra-Low-Latency Gemini Live, Multi-LLM Cloud Routing, Autonomous Agent, Multimodal Analysis, and AES-256 Security & Privacy:
+Native Kotlin + Jetpack Compose Android AI assistant (`com.cailin.assistant`) featuring the **Dark Liquid Glass + Sakura Pink + Cyan Glow** visual system with smooth 60fps animations, Smart Call Management & `InCallService`, Multilingual Call Voice Control, Silent During-Call Assistant & Task Engine, Persistent Accessibility Service & Separate Controls, Permissions & Reliability Dashboard, Smart OTA In-Place Auto-Update System, Sakura Petal Orbit Holographic Orb, Instant Wake Word & Voice Match, Ultra-Low-Latency Gemini Live, Multi-LLM Cloud Routing, Autonomous Agent, Multimodal Analysis, and AES-256 Security & Privacy:
 
 - **Smart Call Management & Optional Default Dialer (`InCallService`):** Incoming/outgoing call detection, contact lookup, live duration tracking, answer/reject/end/hold/resume, speaker & mute controls, and premium Cailin `CallScreenActivity` (never replaces your default dialer silently; requests role only with explicit user approval).
 - **Multilingual Hey Cailin Call Control:** Understands Hindi, English, and Hinglish call commands with explicit confirmation for sensitive or ambiguous actions.

@@ -28,6 +28,7 @@ import com.cailin.assistant.service.AccessibilityServiceStatus
 import com.cailin.assistant.service.AssistantControlState
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.liquidGlassSurface
 import com.cailin.assistant.wake.WakeEngineStatus
 
 data class ReliabilityMetric(
@@ -207,7 +208,7 @@ fun ReliabilityDashboardScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(hairline, palette.accent, RoundedCornerShape(12.dp))
+                    .liquidGlassSurface(shape = RoundedCornerShape(14.dp), highlight = true)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -246,8 +247,8 @@ fun ReliabilityDashboardScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(hairline, palette.divider, RoundedCornerShape(12.dp))
-                .padding(12.dp),
+                .liquidGlassSurface(shape = RoundedCornerShape(14.dp))
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ControlRow(
