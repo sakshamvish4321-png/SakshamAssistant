@@ -170,7 +170,65 @@ object ToolSchemas {
             add(
                 fn(
                     "unlock_device",
-                    "Unlock the device when voice matches the enrolled owner voiceprint.",
+                    "Open the lock screen or unlock the device (verifies owner voiceprint if enabled, or opens PIN/biometric prompt).",
+                    emptyMap()
+                )
+            )
+            add(
+                fn(
+                    "wake_screen",
+                    "Wake up the mobile screen without requiring unlock (shows lock screen or Cailin lock screen assistant).",
+                    mapOf(
+                        "mode" to prop("string", "wake_only, show_lockscreen, or wake_and_assist")
+                    )
+                )
+            )
+            add(
+                fn(
+                    "take_screenshot",
+                    "Capture a screenshot of the current screen.",
+                    emptyMap()
+                )
+            )
+            add(
+                fn(
+                    "open_camera",
+                    "Launch the phone camera for photo, video, or selfie.",
+                    mapOf(
+                        "mode" to prop("string", "photo, video, or selfie")
+                    )
+                )
+            )
+            add(
+                fn(
+                    "set_ai_call_screening",
+                    "Turn unknown-caller AI Call Screening on or off and optionally update custom screening instructions.",
+                    mapOf(
+                        "enabled" to prop("boolean", "True to enable AI call screening, false to disable"),
+                        "custom_instructions" to prop("string", "Optional custom instruction like declining loan calls")
+                    ),
+                    required = listOf("enabled")
+                )
+            )
+            add(
+                fn(
+                    "get_screened_calls",
+                    "List recent AI-screened unknown calls with category tags and summaries.",
+                    mapOf("limit" to prop("integer", "Maximum calls to return (1 to 20)"))
+                )
+            )
+            add(
+                fn(
+                    "send_call_quick_reply",
+                    "Send a quick reply for the AI to speak to the caller during an active screened call.",
+                    mapOf("text" to prop("string", "Quick reply sentence")),
+                    required = listOf("text")
+                )
+            )
+            add(
+                fn(
+                    "takeover_screened_call",
+                    "Transfer/take over the currently AI-screened call onto the user's phone.",
                     emptyMap()
                 )
             )

@@ -43,6 +43,10 @@ import com.cailin.assistant.call.CallControlMode
 import com.cailin.assistant.call.CallPhase
 import com.cailin.assistant.call.ContactMatch
 import com.cailin.assistant.call.DuringCallVoicePolicy
+import com.cailin.assistant.callscreening.AiCallScreeningSettings
+import com.cailin.assistant.callscreening.LiveScreeningSessionState
+import com.cailin.assistant.callscreening.Phase0TestEvent
+import com.cailin.assistant.callscreening.ScreenedCallRecord
 import com.cailin.assistant.service.CapturedNotification
 import com.cailin.assistant.system.ReminderItem
 import com.cailin.assistant.ui.orb.CailinOrb
@@ -83,6 +87,25 @@ fun CallScreenUi(
     contactResults: List<ContactMatch>,
     statusBanner: String,
     initialOpenAssistant: Boolean = false,
+    initialOpenAiScreening: Boolean = false,
+    screeningSettings: AiCallScreeningSettings = AiCallScreeningSettings(),
+    liveScreeningState: LiveScreeningSessionState = LiveScreeningSessionState(),
+    screenedRecords: List<ScreenedCallRecord> = emptyList(),
+    phase0Events: List<Phase0TestEvent> = emptyList(),
+    hasScreeningRole: Boolean = false,
+    isOnline: Boolean = true,
+    screeningHealthStatus: String = "",
+    onRequestScreeningRole: () -> Unit = {},
+    onToggleScreeningEnabled: (Boolean) -> Unit = {},
+    onUpdateScreeningSettings: ((AiCallScreeningSettings) -> AiCallScreeningSettings) -> Unit = {},
+    onTestScreeningHealth: () -> Unit = {},
+    onSendScreeningQuickReply: (String) -> Unit = {},
+    onRequestScreeningTakeover: () -> Unit = {},
+    onEndScreeningCall: () -> Unit = {},
+    onStartScreeningDemo: (String) -> Unit = {},
+    onDeleteScreenedRecord: (String) -> Unit = {},
+    onDeleteAllScreenedRecords: () -> Unit = {},
+    onMarkScreenedRead: () -> Unit = {},
     onAnswer: () -> Unit,
     onReject: () -> Unit,
     onEndCall: () -> Unit,
@@ -108,6 +131,9 @@ fun CallScreenUi(
     val hairline = with(LocalDensity.current) { 1.toDp() }
     var assistantExpanded by remember(initialOpenAssistant) { mutableStateOf(initialOpenAssistant) }
     var selectedTab by remember { mutableStateOf(DuringCallTab.TASKS) }
+    var aiScreeningMode by remember(initialOpenAiScreening, liveScreeningState.isLive) {
+        mutableStateOf(initialOpenAiScreening || liveScreeningState.isLive)
+    }
 
     Column(
         modifier = Modifier
@@ -126,17 +152,19 @@ fun CallScreenUi(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "cailin call",
+                text = if (aiScreeningMode) "cailin ai screening" else "cailin call",
                 style = CailinTextStyles.statusMono,
                 color = palette.secondary
             )
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(
-                    text = if (assistantExpanded) "hide assist" else "during-call assist",
-                    style = CailinTextStyles.actionMono,
-                    color = palette.accent,
-                    modifier = Modifier.clickable { assistantExpanded = !assistantExpanded }
-                )
+                if (!aiScreeningMode) {
+                    Text(
+                        text = if (assistantExpanded) "hide assist" else "during-call assist",
+                        style = CailinTextStyles.actionMono,
+                        color = palette.accent,
+                        modifier = Modifier.clickable { assistantExpanded = !assistantExpanded }
+                    )
+                }
                 Text(
                     text = "close",
                     style = CailinTextStyles.actionMono,
@@ -144,6 +172,41 @@ fun CallScreenUi(
                     modifier = Modifier.clickable { onBack() }
                 )
             }
+        }
+
+        // Top-level switch between AI Unknown-Call Screening and Dialer/During-Call Assistant
+        ChipSelectorRow(
+            options = listOf("ai call screening", "dialer & during-call"),
+            selected = if (aiScreeningMode) "ai call screening" else "dialer & during-call",
+            onSelect = { chosen ->
+                aiScreeningMode = chosen == "ai call screening"
+            }
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (aiScreeningMode) {
+            AiCallScreeningPanel(
+                settings = screeningSettings,
+                liveState = liveScreeningState,
+                records = screenedRecords,
+                phase0Events = phase0Events,
+                hasScreeningRole = hasScreeningRole,
+                isOnline = isOnline,
+                healthCheckStatus = screeningHealthStatus,
+                onRequestScreeningRole = onRequestScreeningRole,
+                onToggleEnabled = onToggleScreeningEnabled,
+                onUpdateSettings = onUpdateScreeningSettings,
+                onTestBackendHealth = onTestScreeningHealth,
+                onSendQuickReply = onSendScreeningQuickReply,
+                onRequestTakeover = onRequestScreeningTakeover,
+                onEndScreening = onEndScreeningCall,
+                onStartDemo = onStartScreeningDemo,
+                onDeleteRecord = onDeleteScreenedRecord,
+                onDeleteAllRecords = onDeleteAllScreenedRecords,
+                onMarkAllRead = onMarkScreenedRead
+            )
+            Spacer(modifier = Modifier.height(36.dp))
+            return@Column
         }
 
         // Default Dialer prompt banner (explicit approval only)

@@ -52,6 +52,15 @@ class CailinPreferences(context: Context) {
     private val _reducedMotion = MutableStateFlow(prefs.getBoolean(KEY_REDUCED_MOTION, false))
     val reducedMotion: StateFlow<Boolean> = _reducedMotion.asStateFlow()
 
+    private val _wakeScreenOnHeyCailin = MutableStateFlow(prefs.getBoolean(KEY_WAKE_SCREEN_ON_HEY, true))
+    val wakeScreenOnHeyCailin: StateFlow<Boolean> = _wakeScreenOnHeyCailin.asStateFlow()
+
+    private val _autoDismissSwipeLock = MutableStateFlow(prefs.getBoolean(KEY_AUTO_DISMISS_SWIPE, true))
+    val autoDismissSwipeLock: StateFlow<Boolean> = _autoDismissSwipeLock.asStateFlow()
+
+    private val _lockscreenQuickAssist = MutableStateFlow(prefs.getBoolean(KEY_LOCKSCREEN_QUICK_ASSIST, true))
+    val lockscreenQuickAssist: StateFlow<Boolean> = _lockscreenQuickAssist.asStateFlow()
+
     private fun readValidVoice(): String {
         val saved = prefs.getString(KEY_VOICE, CailinConstants.DEFAULT_VOICE)
         return CailinConstants.ALL_VOICES.firstOrNull {
@@ -154,6 +163,24 @@ class CailinPreferences(context: Context) {
         _reducedMotion.value = enabled
     }
 
+    fun isWakeScreenOnHeyCailin(): Boolean = _wakeScreenOnHeyCailin.value
+    fun setWakeScreenOnHeyCailin(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WAKE_SCREEN_ON_HEY, enabled).apply()
+        _wakeScreenOnHeyCailin.value = enabled
+    }
+
+    fun isAutoDismissSwipeLock(): Boolean = _autoDismissSwipeLock.value
+    fun setAutoDismissSwipeLock(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_DISMISS_SWIPE, enabled).apply()
+        _autoDismissSwipeLock.value = enabled
+    }
+
+    fun isLockscreenQuickAssist(): Boolean = _lockscreenQuickAssist.value
+    fun setLockscreenQuickAssist(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LOCKSCREEN_QUICK_ASSIST, enabled).apply()
+        _lockscreenQuickAssist.value = enabled
+    }
+
     fun isDarkTheme(): Boolean = _darkTheme.value
     fun isWakeWordEnabled(): Boolean = _wakeWordEnabled.value
     fun getVoice(): String = _voice.value
@@ -176,5 +203,8 @@ class CailinPreferences(context: Context) {
         const val KEY_SAKURA_ENABLED = "sakura_enabled"
         const val KEY_SAKURA_PERF = "sakura_perf_mode"
         const val KEY_REDUCED_MOTION = "reduced_motion"
+        const val KEY_WAKE_SCREEN_ON_HEY = "wake_screen_on_hey_cailin"
+        const val KEY_AUTO_DISMISS_SWIPE = "auto_dismiss_swipe_lock"
+        const val KEY_LOCKSCREEN_QUICK_ASSIST = "lockscreen_quick_assist"
     }
 }

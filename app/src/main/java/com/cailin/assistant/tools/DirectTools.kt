@@ -1,5 +1,6 @@
 package com.cailin.assistant.tools
 
+import android.accessibilityservice.AccessibilityService
 import android.Manifest
 import android.app.KeyguardManager
 import android.app.NotificationManager
@@ -18,6 +19,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
@@ -31,6 +33,8 @@ import com.cailin.assistant.assistant.CallNotesStore
 import com.cailin.assistant.assistant.MessageDraftStore
 import com.cailin.assistant.call.CallStateManager
 import com.cailin.assistant.call.ContactsHelper
+import com.cailin.assistant.callscreening.AiCallScreeningClient
+import com.cailin.assistant.callscreening.AiCallScreeningStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.ChatHistoryStore
@@ -66,7 +70,9 @@ class DirectTools(
     private val recentPcmProvider: () -> ByteArray,
     private val callStateManager: CallStateManager,
     private val callNotesStore: CallNotesStore,
-    private val messageDraftStore: MessageDraftStore
+    private val messageDraftStore: MessageDraftStore,
+    private val aiCallScreeningStore: AiCallScreeningStore? = null,
+    private val aiCallScreeningClient: AiCallScreeningClient? = null
 ) {
     private val confirmedNumbers = ConcurrentHashMap.newKeySet<String>()
     private val confirmedSmsTargets = ConcurrentHashMap.newKeySet<String>()
@@ -370,16 +376,109 @@ class DirectTools(
     }
 
     fun unlockDevice(): JsonObject {
-        val outcome = unlockHelper.attemptUnlock(recentPcmProvider())
+        val outcome = unlockHelper.attemptUnlock(recentPcmProvider(), allowPromptFallback = true)
         return JsonObject().apply {
             addProperty("ok", outcome.ok)
             addProperty("unlocked", outcome.unlocked)
             addProperty("voice_matched", outcome.voiceMatched)
             addProperty("score", outcome.score)
             addProperty("awaiting_secure_lock", outcome.awaitingSecureLock)
+            addProperty("screen_awake", outcome.screenAwake)
             if (outcome.error.isNotEmpty()) addProperty("error", outcome.error)
             addProperty("message", outcome.message)
         }
+    }
+
+    fun wakeScreen(mode: String): JsonObject {
+        val clean = mode.trim().lowercase()
+        val assist = clean == "wake_and_assist" || clean == "assist"
+        val res = unlockHelper.wakeScreen(openLockscreenAssist = assist)
+        return JsonObject().apply {
+            addProperty("ok", res.ok)
+            addProperty("screen_awake", res.screenAwake)
+            addProperty("screen_locked", res.isLocked)
+            addProperty("message", res.message)
+        }
+    }
+
+    fun takeScreenshot(): JsonObject {
+        val service = CailinAccessibilityService.instance
+            ?: return err("accessibility_off", "Turn on Cailin Accessibility in settings to take a screenshot.")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return err("unsupported", "Screenshot global action requires Android 9+.")
+        }
+        val ok = runCatching {
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+        }.getOrDefault(false)
+        return if (ok) ok("screenshot captured") else err("screenshot_failed", "Could not take screenshot.")
+    }
+
+    fun openCamera(mode: String): JsonObject {
+        val clean = mode.trim().lowercase()
+        val action = if (clean == "video") {
+            MediaStore.INTENT_ACTION_VIDEO_CAMERA
+        } else {
+            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+        }
+        val intent = Intent(action).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (clean == "selfie") {
+                putExtra("android.intent.extras.CAMERA_FACING", 1)
+                putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
+                putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
+            }
+        }
+        return runCatching {
+            context.startActivity(intent)
+            ok("opened $clean camera")
+        }.getOrElse {
+            err("camera_failed", "Could not launch camera.")
+        }
+    }
+
+    fun setAiCallScreening(enabled: Boolean, customInstructions: String): JsonObject {
+        val store = aiCallScreeningStore ?: return err("unavailable", "Call screening store unavailable.")
+        store.updateSettings { cur ->
+            cur.copy(
+                enabled = enabled,
+                customInstructions = if (customInstructions.isNotBlank()) customInstructions else cur.customInstructions
+            )
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("enabled", enabled)
+            addProperty("message", if (enabled) "AI call screening turned on for unknown numbers" else "AI call screening turned off")
+        }
+    }
+
+    fun getScreenedCalls(limit: Int): JsonObject {
+        val store = aiCallScreeningStore ?: return err("unavailable", "Call screening store unavailable.")
+        val items = store.records.value.take(limit.coerceIn(1, 20))
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", items.size)
+            add("calls", JsonArray().apply {
+                items.forEach { rec ->
+                    add("${rec.bestTitle()} [${rec.tag.label}]: ${rec.reasonSummary.ifBlank { "No summary" }}")
+                }
+            })
+        }
+    }
+
+    fun sendCallQuickReply(text: String): JsonObject {
+        val client = aiCallScreeningClient ?: return err("unavailable", "Screening client unavailable.")
+        val live = client.liveState.value
+        if (!live.isLive) return err("no_active_screening", "No active AI call screening session right now.")
+        client.sendQuickReply(text)
+        return ok("sent quick reply: $text")
+    }
+
+    fun takeoverScreenedCall(): JsonObject {
+        val client = aiCallScreeningClient ?: return err("unavailable", "Screening client unavailable.")
+        val live = client.liveState.value
+        if (!live.isLive) return err("no_active_screening", "No active AI call screening session right now.")
+        client.requestTakeover()
+        return ok("requested call takeover to your phone")
     }
 
     fun mediaControl(action: String): JsonObject {

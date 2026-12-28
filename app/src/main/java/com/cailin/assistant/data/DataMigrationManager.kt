@@ -20,7 +20,7 @@ data class MigrationOutcome(
  */
 object DataMigrationManager {
 
-    const val CURRENT_SCHEMA_VERSION = 5
+    const val CURRENT_SCHEMA_VERSION = 6
     private const val PREFS_NAME = "cailin_migration_meta"
     private const val KEY_SCHEMA_VERSION = "schema_version"
     private const val KEY_LAST_APP_VERSION_CODE = "last_app_version_code"

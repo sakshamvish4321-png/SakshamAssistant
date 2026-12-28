@@ -27,6 +27,8 @@ import com.cailin.assistant.call.CallVoiceCommandParser
 import com.cailin.assistant.call.ContactsHelper
 import com.cailin.assistant.call.DuringCallVoicePolicy
 import com.cailin.assistant.call.FloatingDuringCallOverlayService
+import com.cailin.assistant.callscreening.AiCallScreeningClient
+import com.cailin.assistant.callscreening.AiCallScreeningStore
 import com.cailin.assistant.data.ApiKeyStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
@@ -99,6 +101,8 @@ class CailinController private constructor(context: Context) {
     val callNotesStore = CallNotesStore(encryptedVault)
     val messageDraftStore = MessageDraftStore(encryptedVault)
     val callStateManager = CallStateManager.get(appContext)
+    val aiCallScreeningStore = AiCallScreeningStore(appContext, encryptedVault)
+    val aiCallScreeningClient = AiCallScreeningClient(appContext, scope, aiCallScreeningStore)
     val accessibilityStateManager = AccessibilityStateManager.get(appContext)
     val otaUpdateCoordinator = OtaUpdateCoordinator(appContext, scope, encryptedVault)
     @Volatile
@@ -155,7 +159,9 @@ class CailinController private constructor(context: Context) {
         },
         callStateManager = callStateManager,
         callNotesStore = callNotesStore,
-        messageDraftStore = messageDraftStore
+        messageDraftStore = messageDraftStore,
+        aiCallScreeningStore = aiCallScreeningStore,
+        aiCallScreeningClient = aiCallScreeningClient
     )
 
     val duringCallTaskEngine: DuringCallTaskEngine = DuringCallTaskEngine(scope) { req, onProgress ->
@@ -289,10 +295,18 @@ class CailinController private constructor(context: Context) {
                     ensureWakeWordState()
                     return
                 }
-                unlockHelper.attemptUnlock(capturedPcm)
+                unlockHelper.attemptUnlock(capturedPcm, allowPromptFallback = true)
+            } else if (preferences.isWakeScreenOnHeyCailin()) {
+                if (preferences.isAutoDismissSwipeLock() && !unlockHelper.isDeviceSecure()) {
+                    unlockHelper.attemptUnlock(capturedPcm, allowPromptFallback = true)
+                } else {
+                    unlockHelper.wakeScreen(openLockscreenAssist = preferences.isLockscreenQuickAssist())
+                }
             }
-            // Wake the lock screen so Cailin's Sakura Orb answers visibly on lock screen.
-            CailinForegroundService.wakeLockScreenUi(appContext)
+            if (preferences.isLockscreenQuickAssist()) {
+                // Wake the lock screen so Cailin's Sakura Orb answers visibly on lock screen.
+                CailinForegroundService.wakeLockScreenUi(appContext)
+            }
         } else if (voicePrintStore.hasVoicePrint.value && capturedPcm.isNotEmpty()) {
             unlockHelper.verifyWakeUtterance(capturedPcm)
         }
@@ -609,7 +623,51 @@ class CailinController private constructor(context: Context) {
                 val calc = CalculatorEngine.evaluate(parsed.targetQuery)
                 if (calc.ok) "= ${calc.formatted}" else calc.error
             }
+            CallVoiceActionType.WAKE_SCREEN -> {
+                unlockHelper.wakeScreen(openLockscreenAssist = preferences.isLockscreenQuickAssist()).message
+            }
+            CallVoiceActionType.UNLOCK_DEVICE -> {
+                unlockHelper.attemptUnlock(
+                    livePcmSample = if (::liveSession.isInitialized) liveSession.getRecentMicPcm() else null,
+                    allowPromptFallback = true
+                ).message
+            }
+            CallVoiceActionType.LOCK_SCREEN -> {
+                if (unlockHelper.lockScreenNow()) "Screen locked" else "Enable Accessibility to lock screen"
+            }
+            CallVoiceActionType.TAKE_SCREENSHOT -> {
+                var resultMsg = "Capturing screenshot"
+                scope.launch {
+                    val res = toolDispatcher.dispatch("take_screenshot", JsonObject(), {})
+                    resultMsg = res.get("message")?.asString ?: res.get("hint")?.asString ?: resultMsg
+                    showTransientError(resultMsg)
+                }
+                resultMsg
+            }
+            CallVoiceActionType.OPEN_CAMERA -> {
+                val mode = parsed.targetQuery.ifBlank { "photo" }
+                scope.launch {
+                    toolDispatcher.dispatch(
+                        "open_camera",
+                        JsonObject().apply { addProperty("mode", mode) },
+                        {}
+                    )
+                }
+                "Opening $mode camera"
+            }
         }
+    }
+
+    fun requestScreeningTakeover() {
+        aiCallScreeningClient.requestTakeover()
+    }
+
+    fun sendScreeningQuickReply(reply: String) {
+        aiCallScreeningClient.sendQuickReply(reply)
+    }
+
+    fun endAiScreeningCall() {
+        aiCallScreeningClient.endScreeningCall()
     }
 
     fun runSilentDuringCallCommand(commandText: String): String {

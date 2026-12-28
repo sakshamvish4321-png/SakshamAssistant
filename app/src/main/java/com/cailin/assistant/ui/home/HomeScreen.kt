@@ -85,9 +85,11 @@ fun HomeScreen(
     customCommands: List<CustomCommand> = emptyList(),
     accessibilityWarning: Boolean = false,
     activeCallLabel: String = "",
+    aiScreeningLabel: String = "",
     updateAvailableLabel: String = "",
     onOpenAccessibilitySettings: () -> Unit = {},
     onOpenCallScreen: () -> Unit = {},
+    onOpenAiScreening: () -> Unit = {},
     onOpenUpdateCenter: () -> Unit = {},
     onOpenReliability: () -> Unit = {},
     onRunCommand: (CustomCommand) -> Unit = {},
@@ -154,6 +156,7 @@ fun HomeScreen(
             (dashboardEnabled && greetingText.isNotBlank()) ||
             accessibilityWarning ||
             activeCallLabel.isNotBlank() ||
+            aiScreeningLabel.isNotBlank() ||
             updateAvailableLabel.isNotBlank()
         ) {
             Column(
@@ -190,6 +193,18 @@ fun HomeScreen(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onOpenCallScreen
+                        )
+                    )
+                }
+                if (aiScreeningLabel.isNotBlank()) {
+                    Text(
+                        text = aiScreeningLabel.lowercase(),
+                        style = CailinTextStyles.statusMono,
+                        color = palette.glowCyan,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenAiScreening
                         )
                     )
                 }

@@ -78,6 +78,15 @@ fun ControlCenterScreen(
     onOpenReliabilityDashboard: () -> Unit = {},
     onOpenUpdateCenter: () -> Unit = {},
     onOpenCallScreen: () -> Unit = {},
+    onOpenAiScreening: () -> Unit = {},
+    wakeScreenOnHeyCailin: Boolean = true,
+    autoDismissSwipeLock: Boolean = true,
+    lockscreenQuickAssist: Boolean = true,
+    onToggleWakeScreenOnHeyCailin: (Boolean) -> Unit = {},
+    onToggleAutoDismissSwipeLock: (Boolean) -> Unit = {},
+    onToggleLockscreenQuickAssist: (Boolean) -> Unit = {},
+    onTestWakeScreen: () -> Unit = {},
+    onTestUnlockScreen: () -> Unit = {},
     onClearDiagnostics: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -145,6 +154,7 @@ fun ControlCenterScreen(
         Spacer(modifier = Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("reliability dashboard", style = CailinTextStyles.actionMono, color = palette.accent, modifier = Modifier.clickable { onOpenReliabilityDashboard() })
+            Text("ai screening", style = CailinTextStyles.actionMono, color = palette.glowCyan, modifier = Modifier.clickable { onOpenAiScreening() })
             Text("call screen", style = CailinTextStyles.actionMono, color = palette.foreground, modifier = Modifier.clickable { onOpenCallScreen() })
             Text("updates", style = CailinTextStyles.actionMono, color = palette.foreground, modifier = Modifier.clickable { onOpenUpdateCenter() })
         }
@@ -191,6 +201,26 @@ fun ControlCenterScreen(
                 style = CailinTextStyles.statusMono,
                 color = if (batteryUnrestricted) palette.secondary else palette.accent
             )
+        }
+        Hairline(hairline)
+
+        // Wake & Lock Screen Controls
+        SectionLabel("wake & lock screen")
+        ToggleLine("wake screen on 'hey cailin'", wakeScreenOnHeyCailin) {
+            onToggleWakeScreenOnHeyCailin(!wakeScreenOnHeyCailin)
+        }
+        ToggleLine("auto-dismiss swipe lock screen", autoDismissSwipeLock) {
+            onToggleAutoDismissSwipeLock(!autoDismissSwipeLock)
+        }
+        ToggleLine("lock screen quick assist orb", lockscreenQuickAssist) {
+            onToggleLockscreenQuickAssist(!lockscreenQuickAssist)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("test wake screen ->", style = CailinTextStyles.actionMono, color = palette.glowCyan, modifier = Modifier.clickable { onTestWakeScreen() })
+            Text("test open lock ->", style = CailinTextStyles.actionMono, color = palette.accent, modifier = Modifier.clickable { onTestUnlockScreen() })
         }
         Hairline(hairline)
 

@@ -89,15 +89,15 @@ jobs:
             "releaseDate": "$(date -u +%Y-%m-%d)",
             "mandatory": false,
             "newFeatures": [
-              "Smart Call Management & optional Default Dialer InCallService",
-              "Multilingual Hey Cailin Call Control (Hindi/English/Hinglish)",
-              "Silent During-Call Assistant, Notes, Calculator, Calendar & Task Engine",
-              "Accessibility Persistence & Independent Stop/Pause/Resume Controls",
-              "Smart OTA In-Place Auto Update System with SHA-256 & Signature Verification"
+              "AI Call Screening Assistant (CallScreeningService) with Hindi/Hinglish unknown-caller screening",
+              "Live Neon Waveform, Real-Time Transcript, v2 Quick Replies, Takeover & Category Tagging",
+              "Phase 0 Forwarding Test Mode + India Operator Call Forwarding Guide + DPDP Auto-Delete",
+              "Python + Pipecat + Exotel AgentStream Backend Server included in /backend",
+              "Mobile Wake-Up, Lock Screen Open/Dismiss, Screenshot & Camera Voice Tools"
             ],
             "bugFixes": [
-              "Prevented AI voice output from interrupting active cellular calls",
-              "Preserved Android Accessibility state across assistant stop/resume cycles"
+              "Expanded Hinglish wake-word phonetic aliases and post-call mic recovery",
+              "Added offline & takeover-loop fail-safes so contacts and takeover calls always ring"
             ],
             "releaseNotes": "Cailin ${VER_NAME} (versionCode=${VER_CODE})"
           }

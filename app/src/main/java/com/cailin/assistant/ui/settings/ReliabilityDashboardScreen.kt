@@ -77,6 +77,11 @@ fun ReliabilityDashboardScreen(
     onRequestCalendarPermission: () -> Unit,
     onSelectDuringCallVoicePolicy: (DuringCallVoicePolicy) -> Unit,
     onOpenCallScreen: () -> Unit,
+    hasCallScreeningRole: Boolean = false,
+    aiScreeningEnabled: Boolean = false,
+    voiceMatchEnrolled: Boolean = false,
+    onRequestCallScreeningRole: () -> Unit = {},
+    onOpenAiScreening: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val palette = LocalCailinPalette.current
@@ -172,6 +177,20 @@ fun ReliabilityDashboardScreen(
             explanation = "Live call state and duration. Automatically triggers silent During-Call Assistant mode during calls.",
             actionLabel = "call screen",
             onAction = onOpenCallScreen
+        ),
+        ReliabilityMetric(
+            title = "11. ai call screening role",
+            status = "${if (hasCallScreeningRole) "granted" else "missing"} · ${if (aiScreeningEnabled) "active" else "off"}",
+            healthy = hasCallScreeningRole,
+            explanation = "Screens unknown calls in Hindi/Hinglish via carrier forwarding while letting contacts & takeover calls ring.",
+            actionLabel = if (!hasCallScreeningRole) "grant role" else "ai screening",
+            onAction = if (!hasCallScreeningRole) onRequestCallScreeningRole else onOpenAiScreening
+        ),
+        ReliabilityMetric(
+            title = "12. lock screen & wake",
+            status = if (voiceMatchEnrolled) "voice match ready" else "wake & prompt ready",
+            healthy = true,
+            explanation = "Supports hands-free 'phone wake up karo' and 'lock screen kholo' with Voice Match or system PIN/biometric prompt."
         )
     )
 
@@ -336,7 +355,7 @@ fun ReliabilityDashboardScreen(
         }
 
         Hairline(hairline)
-        SectionLabel("system & permission diagnostics (10 checks)")
+        SectionLabel("system & permission diagnostics (12 checks)")
 
         metrics.forEach { item ->
             Column(

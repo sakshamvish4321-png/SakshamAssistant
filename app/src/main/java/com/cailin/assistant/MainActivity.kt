@@ -35,6 +35,7 @@ import com.cailin.assistant.assistant.CalendarHelper
 import com.cailin.assistant.call.CallScreenActivity
 import com.cailin.assistant.call.ContactsHelper
 import com.cailin.assistant.call.FloatingDuringCallOverlayService
+import com.cailin.assistant.callscreening.CailinCallScreeningService
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.data.ThemePreset
@@ -84,6 +85,14 @@ class MainActivity : FragmentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) {
         controller.callStateManager.refreshDefaultDialerStatus()
+    }
+
+    private var hasScreeningRoleState = mutableStateOf(false)
+
+    private val screeningRoleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)
     }
 
     private val extraPermissionsLauncher = registerForActivityResult(
@@ -156,6 +165,7 @@ class MainActivity : FragmentActivity() {
             initialPers.customAccentHex
         )
         requestInitialPermissionsIfNeeded()
+        hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)
         handleShareIntent(intent)
         handleLockscreenAssistIntent(intent)
         handleUpdateNotificationIntent(intent)
@@ -199,6 +209,13 @@ class MainActivity : FragmentActivity() {
             val callSnapshot by controller.callStateManager.callSnapshot.collectAsState()
             val isDefaultDialer by controller.callStateManager.isDefaultDialer.collectAsState()
             val inCallServiceConnected by controller.callStateManager.inCallServiceConnected.collectAsState()
+            val screeningSettings by controller.aiCallScreeningStore.settings.collectAsState()
+            val screenedRecords by controller.aiCallScreeningStore.records.collectAsState()
+            val liveScreeningState by controller.aiCallScreeningClient.liveState.collectAsState()
+            val wakeScreenOnHey by controller.preferences.wakeScreenOnHeyCailin.collectAsState()
+            val autoDismissSwipe by controller.preferences.autoDismissSwipeLock.collectAsState()
+            val lockscreenQuickAssist by controller.preferences.lockscreenQuickAssist.collectAsState()
+            val hasScreeningRole by hasScreeningRoleState
 
             val installedVersionInfo by controller.otaUpdateCoordinator.installedInfo.collectAsState()
             val updateSettings by controller.otaUpdateCoordinator.store.settings.collectAsState()
@@ -320,6 +337,13 @@ class MainActivity : FragmentActivity() {
                                     } else {
                                         ""
                                     },
+                                    aiScreeningLabel = when {
+                                        liveScreeningState.isLive -> "ai screening live ->"
+                                        screenedRecords.count { it.unread } > 0 ->
+                                            "${screenedRecords.count { it.unread }} screened calls ->"
+                                        screeningSettings.enabled -> "ai screening: on"
+                                        else -> ""
+                                    },
                                     updateAvailableLabel = if (updateAvailable && latestManifest != null) {
                                         "update v${latestManifest!!.latestVersionName} ->"
                                     } else {
@@ -327,6 +351,7 @@ class MainActivity : FragmentActivity() {
                                     },
                                     onOpenAccessibilitySettings = { openAccessibilitySettings() },
                                     onOpenCallScreen = { openCallScreen() },
+                                    onOpenAiScreening = { openAiScreeningScreen() },
                                     onOpenUpdateCenter = {
                                         openUpdateCenterDirect = true
                                         openControlCenterDirect = false
@@ -694,6 +719,27 @@ class MainActivity : FragmentActivity() {
                                     onToggleSakura = { controller.preferences.setSakuraEnabled(it) },
                                     onSelectSakuraPerf = { controller.preferences.setSakuraPerformanceMode(it) },
                                     onToggleReducedMotion = { controller.preferences.setReducedMotion(it) },
+                                    onOpenAiScreening = { openAiScreeningScreen() },
+                                    hasCallScreeningRole = hasScreeningRole,
+                                    aiScreeningEnabled = screeningSettings.enabled,
+                                    onRequestCallScreeningRole = {
+                                        val req = CailinCallScreeningService.createRequestRoleIntent(this@MainActivity)
+                                        if (req != null) runCatching { screeningRoleLauncher.launch(req) }
+                                    },
+                                    wakeScreenOnHeyCailin = wakeScreenOnHey,
+                                    autoDismissSwipeLock = autoDismissSwipe,
+                                    lockscreenQuickAssist = lockscreenQuickAssist,
+                                    onToggleWakeScreenOnHeyCailin = { controller.preferences.setWakeScreenOnHeyCailin(it) },
+                                    onToggleAutoDismissSwipeLock = { controller.preferences.setAutoDismissSwipeLock(it) },
+                                    onToggleLockscreenQuickAssist = { controller.preferences.setLockscreenQuickAssist(it) },
+                                    onTestWakeScreen = {
+                                        val res = controller.unlockHelper.wakeScreen(openLockscreenAssist = true)
+                                        controller.showTransientError(res.message)
+                                    },
+                                    onTestUnlockScreen = {
+                                        val res = controller.unlockHelper.attemptUnlock(null, allowPromptFallback = true)
+                                        controller.showTransientError(res.message)
+                                    },
                                     onClearDiagnostics = { DiagnosticLogger.clear() }
                                 )
                             }
@@ -741,6 +787,16 @@ class MainActivity : FragmentActivity() {
     private fun openCallScreen() {
         runCatching {
             startActivity(Intent(this, CallScreenActivity::class.java))
+        }
+    }
+
+    private fun openAiScreeningScreen() {
+        runCatching {
+            startActivity(
+                Intent(this, CallScreenActivity::class.java).apply {
+                    putExtra(CallScreenActivity.EXTRA_OPEN_AI_SCREENING, true)
+                }
+            )
         }
     }
 
@@ -808,6 +864,7 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         controller.accessibilityStateManager.refreshAccessibilityStatus("activity_resume")
         controller.callStateManager.refreshPermissionsAndRegisterTelephony()
+        hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)
         val sec = controller.securityStore.current()
         if (!biometricInFlight &&
             sec.biometricLockEnabled &&

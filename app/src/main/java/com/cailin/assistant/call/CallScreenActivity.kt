@@ -17,6 +17,7 @@ import com.cailin.assistant.assistant.AssistantTaskRequest
 import com.cailin.assistant.assistant.CalendarEventItem
 import com.cailin.assistant.assistant.CalendarHelper
 import com.cailin.assistant.assistant.DuringCallTaskType
+import com.cailin.assistant.callscreening.CailinCallScreeningService
 import com.cailin.assistant.service.CailinController
 import com.cailin.assistant.service.CailinNotificationListener
 import com.cailin.assistant.ui.call.CallScreenUi
@@ -38,13 +39,23 @@ class CallScreenActivity : ComponentActivity() {
         controller.callStateManager.refreshDefaultDialerStatus()
     }
 
+    private var hasScreeningRoleState = mutableStateOf(false)
+
+    private val screeningRoleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = CailinController.get(this)
+        hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)
         applyCallScreenFlags()
         handleIncomingIntent(intent)
 
         val initialOpenAssist = intent?.getBooleanExtra(EXTRA_OPEN_ASSISTANT, false) == true
+        val initialOpenAiScreening = intent?.getBooleanExtra(EXTRA_OPEN_AI_SCREENING, false) == true
 
         setContent {
             val darkTheme by controller.preferences.darkTheme.collectAsState()
@@ -57,6 +68,13 @@ class CallScreenActivity : ComponentActivity() {
             val drafts by controller.messageDraftStore.drafts.collectAsState()
             val tasks by controller.duringCallTaskEngine.tasks.collectAsState()
             val statusText by controller.statusText.collectAsState()
+            val screeningSettings by controller.aiCallScreeningStore.settings.collectAsState()
+            val liveScreeningState by controller.aiCallScreeningClient.liveState.collectAsState()
+            val screenedRecords by controller.aiCallScreeningStore.records.collectAsState()
+            val phase0Events by controller.aiCallScreeningStore.phase0Events.collectAsState()
+            val isOnline by controller.networkMonitor.isOnline.collectAsState()
+            val hasScreeningRole by hasScreeningRoleState
+            var screeningHealthStatus by remember { mutableStateOf("") }
 
             var contactResults by remember { mutableStateOf<List<ContactMatch>>(emptyList()) }
             var calendarEvents by remember {
@@ -91,6 +109,51 @@ class CallScreenActivity : ComponentActivity() {
                     contactResults = contactResults,
                     statusBanner = effectiveBanner.ifBlank { statusText },
                     initialOpenAssistant = initialOpenAssist,
+                    initialOpenAiScreening = initialOpenAiScreening,
+                    screeningSettings = screeningSettings,
+                    liveScreeningState = liveScreeningState,
+                    screenedRecords = screenedRecords,
+                    phase0Events = phase0Events,
+                    hasScreeningRole = hasScreeningRole,
+                    isOnline = isOnline,
+                    screeningHealthStatus = screeningHealthStatus,
+                    onRequestScreeningRole = {
+                        val req = CailinCallScreeningService.createRequestRoleIntent(this@CallScreenActivity)
+                        if (req != null) runCatching { screeningRoleLauncher.launch(req) }
+                    },
+                    onToggleScreeningEnabled = { enabled ->
+                        controller.aiCallScreeningStore.updateSettings { it.copy(enabled = enabled) }
+                    },
+                    onUpdateScreeningSettings = { transform ->
+                        controller.aiCallScreeningStore.updateSettings(transform)
+                    },
+                    onTestScreeningHealth = {
+                        screeningHealthStatus = "checking..."
+                        controller.aiCallScreeningClient.testBackendHealth { _, msg ->
+                            screeningHealthStatus = msg
+                        }
+                    },
+                    onSendScreeningQuickReply = { reply ->
+                        controller.sendScreeningQuickReply(reply)
+                    },
+                    onRequestScreeningTakeover = {
+                        controller.requestScreeningTakeover()
+                    },
+                    onEndScreeningCall = {
+                        controller.endAiScreeningCall()
+                    },
+                    onStartScreeningDemo = { scenario ->
+                        controller.aiCallScreeningClient.startDemoScreening(scenario)
+                    },
+                    onDeleteScreenedRecord = { id ->
+                        controller.aiCallScreeningStore.deleteRecord(id)
+                    },
+                    onDeleteAllScreenedRecords = {
+                        controller.aiCallScreeningStore.deleteAllRecords()
+                    },
+                    onMarkScreenedRead = {
+                        controller.aiCallScreeningStore.markAllRead()
+                    },
                     onAnswer = {
                         val res = controller.callStateManager.answerIncomingCall()
                         actionFeedback = res.message
@@ -194,6 +257,7 @@ class CallScreenActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         controller.callStateManager.refreshPermissionsAndRegisterTelephony()
+        hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)
     }
 
     private fun handleIncomingIntent(incoming: Intent?) {
@@ -219,5 +283,6 @@ class CallScreenActivity : ComponentActivity() {
     companion object {
         const val EXTRA_IS_INCOMING = "extra_is_incoming"
         const val EXTRA_OPEN_ASSISTANT = "extra_open_assistant"
+        const val EXTRA_OPEN_AI_SCREENING = "extra_open_ai_screening"
     }
 }

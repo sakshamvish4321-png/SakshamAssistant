@@ -7,6 +7,8 @@ import com.cailin.assistant.agent.WorkflowAndSchedulerStore
 import com.cailin.assistant.assistant.CallNotesStore
 import com.cailin.assistant.assistant.MessageDraftStore
 import com.cailin.assistant.call.CallStateManager
+import com.cailin.assistant.callscreening.AiCallScreeningClient
+import com.cailin.assistant.callscreening.AiCallScreeningStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.ChatHistoryStore
@@ -49,7 +51,9 @@ class ToolDispatcher(
     recentPcmProvider: () -> ByteArray,
     callStateManager: CallStateManager,
     callNotesStore: CallNotesStore,
-    messageDraftStore: MessageDraftStore
+    messageDraftStore: MessageDraftStore,
+    aiCallScreeningStore: AiCallScreeningStore? = null,
+    aiCallScreeningClient: AiCallScreeningClient? = null
 ) {
     private val inspector = ScreenInspector(context.applicationContext)
     private val screenActions = ScreenActions(context.applicationContext, inspector, securityStore)
@@ -68,7 +72,9 @@ class ToolDispatcher(
         recentPcmProvider = recentPcmProvider,
         callStateManager = callStateManager,
         callNotesStore = callNotesStore,
-        messageDraftStore = messageDraftStore
+        messageDraftStore = messageDraftStore,
+        aiCallScreeningStore = aiCallScreeningStore,
+        aiCallScreeningClient = aiCallScreeningClient
     )
 
     private val cancelled = AtomicBoolean(false)
@@ -196,6 +202,16 @@ class ToolDispatcher(
             userConfirmed = args.bool("user_confirmed", false)
         )
         "unlock_device" -> directTools.unlockDevice()
+        "wake_screen" -> directTools.wakeScreen(args.str("mode", "show_lockscreen"))
+        "take_screenshot" -> directTools.takeScreenshot()
+        "open_camera" -> directTools.openCamera(args.str("mode", "photo"))
+        "set_ai_call_screening" -> directTools.setAiCallScreening(
+            enabled = args.bool("enabled", true),
+            customInstructions = args.str("custom_instructions")
+        )
+        "get_screened_calls" -> directTools.getScreenedCalls(args.int("limit", 8))
+        "send_call_quick_reply" -> directTools.sendCallQuickReply(args.str("text"))
+        "takeover_screened_call" -> directTools.takeoverScreenedCall()
         "media_control" -> directTools.mediaControl(args.str("action"))
         "set_volume" -> directTools.setVolume(
             percent = if (args.has("percent") && !args.get("percent").isJsonNull) args.int("percent", 50) else null,

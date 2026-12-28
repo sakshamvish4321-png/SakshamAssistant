@@ -1,6 +1,15 @@
-# Cailin Voice Assistant (Android v5.2.0)
+# Cailin Voice Assistant (Android v6.0.0)
 
-Native Kotlin + Jetpack Compose Android AI assistant (`com.cailin.assistant`) featuring high-responsiveness pooled networking, pre-warmed offline Vosk wake word, zero-allocation live audio streaming, fast Accessibility screen settling, the **Dark Liquid Glass + Sakura Pink + Cyan Glow** visual system with smooth 60fps animations, Smart Call Management & `InCallService`, Multilingual Call Voice Control, Silent During-Call Assistant & Task Engine, Persistent Accessibility Service & Separate Controls, Permissions & Reliability Dashboard, Smart OTA In-Place Auto-Update System, Sakura Petal Orbit Holographic Orb, Multi-LLM Cloud Routing, Autonomous Agent, Multimodal Analysis, and AES-256 Security & Privacy:
+Native Kotlin + Jetpack Compose Android AI assistant (`com.cailin.assistant`) featuring **AI Call Screening Assistant** (unknown-caller Hindi/Hinglish screening via `CallScreeningService`, live neon waveform, real-time transcript, Quick Replies, Takeover, Phase 0 risk-test mode, DPDP retention, and Python + Pipecat + Exotel backend in [`backend/`](backend/)), **Mobile Wake-Up & Lock Screen Open** (`wake_screen` + upgraded `unlock_device` + `take_screenshot` + `open_camera`), **Dark Liquid Glass + Sakura Pink + Cyan Glow** visual system, Smart Call Management & `InCallService`, Persistent Accessibility Service, 12-point Reliability Dashboard, Smart OTA In-Place Auto-Update System, Sakura Petal Orbit Holographic Orb, Multi-LLM Cloud Routing, Autonomous Agent, Multimodal Analysis, and AES-256 Security & Privacy:
+
+- **AI Call Screening Assistant (v6.0.0):**
+  - Android `CallScreeningService` (`CailinCallScreeningService`) screens unknown numbers while keeping known contacts, offline calls, and takeover calls from your Indian AI DID ringing normally.
+  - Sends pre-call matching signal (`POST /api/v1/call-signal`) before forwarding via "When busy" (`rejectCall`) or "When unanswered" (`setSilenceCall`), since Exotel `ForwardedFrom` is deprecated and DoT disabled USSD forwarding.
+  - Live neon waveform animation, real-time Hinglish/English transcript, v2 Quick Replies (`"Parcel darwaze pe rakh do"`), Call Takeover, Category Tags (`delivery`, `spam`, `bank`, `personal`, `promo`), Promo auto-mute, Custom instructions, Phase 0 built-in test mode, Operator-wise India forwarding guide (Jio/Airtel/Vi/BSNL), and DPDP recording auto-delete.
+  - Complete Python + Pipecat + Exotel AgentStream backend included in [`backend/`](backend/).
+- **Mobile Wake-Up, Lock Screen Open & Upgraded Device Control:**
+  - Dedicated `wake_screen` (`"phone wake up karo"` / `"screen on karo"`) and upgraded `unlock_device` (`"lock screen kholo"`) supporting Voice Match, swipe-lock auto-dismissal via Accessibility, and instant system PIN/biometric prompt opening.
+  - Direct `take_screenshot` (`"screenshot lo"`), `open_camera` (`"selfie camera kholo"`), and expanded Hinglish phonetic wake aliases + resilient post-call mic recovery.
 
 - **Smart Call Management & Optional Default Dialer (`InCallService`):** Incoming/outgoing call detection, contact lookup, live duration tracking, answer/reject/end/hold/resume, speaker & mute controls, and premium Cailin `CallScreenActivity` (never replaces your default dialer silently; requests role only with explicit user approval).
 - **Multilingual Hey Cailin Call Control:** Understands Hindi, English, and Hinglish call commands with explicit confirmation for sensitive or ambiguous actions.

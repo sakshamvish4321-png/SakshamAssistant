@@ -19,7 +19,12 @@ enum class CallVoiceActionType {
     CREATE_REMINDER,
     CREATE_NOTE,
     CHECK_CALENDAR,
-    CALCULATE
+    CALCULATE,
+    WAKE_SCREEN,
+    UNLOCK_DEVICE,
+    LOCK_SCREEN,
+    TAKE_SCREENSHOT,
+    OPEN_CAMERA
 }
 
 data class ParsedCallVoiceCommand(
@@ -175,6 +180,73 @@ object CallVoiceCommandParser {
             )
         ) {
             return ParsedCallVoiceCommand(CallVoiceActionType.OPEN_CONTACTS)
+        }
+
+        // 7b. Wake up mobile / display on (checked before generic "phone ..." call regex)
+        if (matchesAny(
+                lower,
+                listOf(
+                    "wake up phone", "wake up mobile", "wake up screen", "wake screen", "turn on screen",
+                    "screen on karo", "phone wake up karo", "mobile wake up karo", "phone jagao",
+                    "स्क्रीन ऑन करो", "फोन जगाओ", "मोबाइल जगाओ"
+                )
+            )
+        ) {
+            return ParsedCallVoiceCommand(CallVoiceActionType.WAKE_SCREEN)
+        }
+
+        // 7c. Open lock screen / unlock device
+        if (matchesAny(
+                lower,
+                listOf(
+                    "unlock phone", "unlock mobile", "unlock device", "open lock screen", "open lockscreen",
+                    "lock screen kholo", "lockscreen kholo", "phone unlock karo", "mobile kholo",
+                    "lock kholo", "लॉक खोलो", "फोन अनलॉक करो"
+                )
+            )
+        ) {
+            return ParsedCallVoiceCommand(CallVoiceActionType.UNLOCK_DEVICE)
+        }
+
+        // 7d. Lock screen now
+        if (matchesAny(
+                lower,
+                listOf(
+                    "lock phone", "lock screen", "lock the screen", "phone lock karo", "screen band karo",
+                    "screen lock karo", "फोन लॉक करो", "स्क्रीन लॉक करो"
+                )
+            )
+        ) {
+            return ParsedCallVoiceCommand(
+                action = CallVoiceActionType.LOCK_SCREEN,
+                requiresConfirmation = true,
+                confirmationPrompt = "Lock the phone screen?"
+            )
+        }
+
+        // 7e. Take screenshot
+        if (matchesAny(
+                lower,
+                listOf(
+                    "take screenshot", "take a screenshot", "screenshot", "screenshot lo", "स्क्रीनशॉट लो"
+                )
+            )
+        ) {
+            return ParsedCallVoiceCommand(CallVoiceActionType.TAKE_SCREENSHOT)
+        }
+
+        // 7f. Open camera
+        if (matchesAny(
+                lower,
+                listOf(
+                    "open camera", "launch camera", "camera kholo", "selfie camera", "कैमरा खोलो"
+                )
+            )
+        ) {
+            return ParsedCallVoiceCommand(
+                action = CallVoiceActionType.OPEN_CAMERA,
+                targetQuery = if (lower.contains("selfie") || lower.contains("front")) "selfie" else "photo"
+            )
         }
 
         // 8. Call contact: "call Rahul", "Rahul ko call karo", "phone lagao Rahul ko"

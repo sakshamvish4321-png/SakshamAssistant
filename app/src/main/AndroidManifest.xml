@@ -184,6 +184,25 @@
             android:name=".call.FloatingDuringCallOverlayService"
             android:exported="false" />
 
+        <service
+            android:name=".callscreening.CailinCallScreeningService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".callscreening.ScreeningNotificationActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.cailin.assistant.ACTION_SCREENING_TAKEOVER" />
+                <action android:name="com.cailin.assistant.ACTION_SCREENING_QUICK_BUSY" />
+                <action android:name="com.cailin.assistant.ACTION_SCREENING_END_BOT" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false">

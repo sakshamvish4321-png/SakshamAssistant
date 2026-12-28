@@ -245,6 +245,18 @@ fun SettingsScreen(
     onToggleSakura: (Boolean) -> Unit = {},
     onSelectSakuraPerf: (String) -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit = {},
+    onOpenAiScreening: () -> Unit = {},
+    hasCallScreeningRole: Boolean = false,
+    aiScreeningEnabled: Boolean = false,
+    onRequestCallScreeningRole: () -> Unit = {},
+    wakeScreenOnHeyCailin: Boolean = true,
+    autoDismissSwipeLock: Boolean = true,
+    lockscreenQuickAssist: Boolean = true,
+    onToggleWakeScreenOnHeyCailin: (Boolean) -> Unit = {},
+    onToggleAutoDismissSwipeLock: (Boolean) -> Unit = {},
+    onToggleLockscreenQuickAssist: (Boolean) -> Unit = {},
+    onTestWakeScreen: () -> Unit = {},
+    onTestUnlockScreen: () -> Unit = {},
     onClearDiagnostics: () -> Unit = {}
 ) {
     val palette = LocalCailinPalette.current
@@ -422,7 +434,14 @@ fun SettingsScreen(
                             hairline = hairline,
                             onClick = onOpenCallScreen
                         )
-                        // Row 13 - update center
+                        // Row 13 - ai call screening
+                        SettingsRow(
+                            label = "ai call screening",
+                            value = if (aiScreeningEnabled) "on" else "off",
+                            hairline = hairline,
+                            onClick = onOpenAiScreening
+                        )
+                        // Row 14 - update center
                         SettingsRow(
                             label = "update center",
                             value = if (updateAvailable && latestManifest != null) {
@@ -620,6 +639,15 @@ fun SettingsScreen(
                         onOpenReliabilityDashboard = { page = SettingsPage.RELIABILITY },
                         onOpenUpdateCenter = { page = SettingsPage.UPDATE_CENTER },
                         onOpenCallScreen = onOpenCallScreen,
+                        onOpenAiScreening = onOpenAiScreening,
+                        wakeScreenOnHeyCailin = wakeScreenOnHeyCailin,
+                        autoDismissSwipeLock = autoDismissSwipeLock,
+                        lockscreenQuickAssist = lockscreenQuickAssist,
+                        onToggleWakeScreenOnHeyCailin = onToggleWakeScreenOnHeyCailin,
+                        onToggleAutoDismissSwipeLock = onToggleAutoDismissSwipeLock,
+                        onToggleLockscreenQuickAssist = onToggleLockscreenQuickAssist,
+                        onTestWakeScreen = onTestWakeScreen,
+                        onTestUnlockScreen = onTestUnlockScreen,
                         onClearDiagnostics = onClearDiagnostics,
                         onBack = { page = SettingsPage.MAIN }
                     )
@@ -657,6 +685,11 @@ fun SettingsScreen(
                         onRequestCalendarPermission = onRequestCalendarPermission,
                         onSelectDuringCallVoicePolicy = onSelectDuringCallVoicePolicy,
                         onOpenCallScreen = onOpenCallScreen,
+                        hasCallScreeningRole = hasCallScreeningRole,
+                        aiScreeningEnabled = aiScreeningEnabled,
+                        voiceMatchEnrolled = hasVoicePrint,
+                        onRequestCallScreeningRole = onRequestCallScreeningRole,
+                        onOpenAiScreening = onOpenAiScreening,
                         onBack = { page = SettingsPage.MAIN }
                     )
                 }
