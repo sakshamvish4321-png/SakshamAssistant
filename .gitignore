@@ -19,3 +19,11 @@ third_party/
 .idea/
 *.iml
 .DS_Store
+
+# Python backend secrets, venv, database, recordings
+backend/.venv/
+backend/__pycache__/
+backend/*.pyc
+backend/.env
+backend/*.db
+backend/recordings/
