@@ -68,6 +68,10 @@ data class ScreenedCallRecord(
 
 data class AiCallScreeningSettings(
     val enabled: Boolean = false,
+    val equalAiAutoAnswerEnabled: Boolean = false,
+    val autoAnswerDelaySec: Int = 10,
+    val useRootForCallControl: Boolean = false,
+    val equalAiTalkToSavedContacts: Boolean = true,
     val screenUnknownOnly: Boolean = true,
     val forwardingMode: ForwardingMode = ForwardingMode.WHEN_BUSY_REJECT,
     val aiServiceNumber: String = "",
@@ -105,6 +109,7 @@ data class LiveScreeningSessionState(
     val waveformLevel: Float = 0f,
     val elapsedSec: Int = 0,
     val maxDurationSec: Int = 180,
+    val autoAnswerCountdownSec: Int = 0,
     val takeoverRequested: Boolean = false,
     val promoMuted: Boolean = false,
     val transcript: List<ScreeningTranscriptLine> = emptyList()
@@ -178,6 +183,12 @@ object CallScreeningRules {
             }
         }
 
+        // Equal AI mode: let the phone ring normally for autoAnswerDelaySec (default 10s),
+        // then Cailin auto-answers on-device if the user didn't pick up.
+        if (settings.equalAiAutoAnswerEnabled) {
+            return ScreeningDecision(ScreeningDecisionType.ALLOW_RING, "equal_ai_ring_timer")
+        }
+
         // Tricky case from plan: "Internet nahi: call reject mat karo, normal ring hone do."
         if (!isOnline) {
             return ScreeningDecision(ScreeningDecisionType.ALLOW_RING, "offline_failsafe")
@@ -200,5 +211,23 @@ object CallScreeningRules {
                 shouldSignalServer = true
             )
         }
+    }
+
+    /**
+     * Returns true when Equal AI should start the ring countdown and auto-answer
+     * if the user does not pick up within autoAnswerDelaySec.
+     */
+    fun shouldAutoAnswerAfterDelay(
+        settings: AiCallScreeningSettings,
+        callerNumber: String,
+        isKnownContact: Boolean,
+        isOnline: Boolean,
+        isTemporaryTakeoverAllowed: Boolean
+    ): Boolean {
+        if (!settings.equalAiAutoAnswerEnabled || settings.phase0TestMode) return false
+        if (!isOnline) return false
+        if (numbersMatch(callerNumber, settings.aiServiceNumber) || isTemporaryTakeoverAllowed) return false
+        if (isKnownContact && !settings.equalAiTalkToSavedContacts) return false
+        return true
     }
 }

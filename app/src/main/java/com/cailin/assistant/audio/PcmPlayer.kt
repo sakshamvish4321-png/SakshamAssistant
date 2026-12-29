@@ -21,7 +21,8 @@ private class AudioChunk(val generation: Int, val pcm: ByteArray)
  */
 class PcmPlayer(
     private val onAudioLevel: (Float) -> Unit,
-    private val onSpeakingChanged: (Boolean) -> Unit
+    private val onSpeakingChanged: (Boolean) -> Unit,
+    private val usage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION
 ) {
     private val queue = LinkedBlockingQueue<AudioChunk>()
     private val generation = AtomicInteger(0)
@@ -43,7 +44,7 @@ class PcmPlayer(
         ).coerceAtLeast(4800)
 
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setUsage(usage)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 

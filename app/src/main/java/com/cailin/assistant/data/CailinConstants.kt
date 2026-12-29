@@ -25,7 +25,7 @@ object CailinConstants {
     const val PLAYBACK_SAMPLE_RATE = 24_000
     const val MIC_CHUNK_BYTES = 640 // 20 ms of 16 kHz mono 16-bit PCM
     const val MIC_MUTE_STARTUP_MS = 60L
-    const val INACTIVITY_TIMEOUT_MS = 10_000L
+    const val INACTIVITY_TIMEOUT_MS = 14_000L
     const val KEY_TEST_TIMEOUT_MS = 9_000L
     const val ERROR_BANNER_MS = 4_500L
     const val MAX_RECONNECT_RETRIES = 2

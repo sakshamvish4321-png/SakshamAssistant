@@ -101,10 +101,12 @@ class ScreenInspector(private val context: Context) {
         var latestSnap: ScreenSnapshot? = null
 
         while (System.currentTimeMillis() - startMs < 1_050L) {
+            val recentUiEventMs = CailinAccessibilityService.uiChangeEvents.value.timestampMs
             val snap = service.runOnWorkerBlocking { captureOnWorker(service) }
             if (snap != null) {
                 latestSnap = snap
-                if (snap.signature == lastSeenSig && !snap.loading) {
+                val uiSettling = (System.currentTimeMillis() - recentUiEventMs) < 90L
+                if (snap.signature == lastSeenSig && !snap.loading && !uiSettling) {
                     if (stableSinceMs == 0L) stableSinceMs = System.currentTimeMillis()
                     if (System.currentTimeMillis() - stableSinceMs >= 130L) break
                 } else {

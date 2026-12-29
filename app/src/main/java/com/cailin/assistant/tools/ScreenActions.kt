@@ -119,8 +119,11 @@ class ScreenActions(
             if (ok) {
                 true
             } else {
-                // Fallback tap at element center via gesture.
-                dispatchTapGesture(service, element.bounds.exactCenterX(), element.bounds.exactCenterY())
+                // Fallback tap at element center via gesture, retrying once if animating.
+                dispatchTapGesture(service, element.bounds.exactCenterX(), element.bounds.exactCenterY()) || run {
+                    runCatching { Thread.sleep(120) }
+                    dispatchTapGesture(service, element.bounds.exactCenterX(), element.bounds.exactCenterY())
+                }
             }
         } ?: false
 

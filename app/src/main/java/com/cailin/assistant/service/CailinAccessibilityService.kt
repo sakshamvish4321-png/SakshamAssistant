@@ -57,6 +57,10 @@ class CailinAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (instance !== this) {
+            instance = this
+            AccessibilityStateManager.get(this).onServiceConnected()
+        }
         val pkg = event?.packageName?.toString()
             ?.takeIf { it.isNotBlank() }
             ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
@@ -122,12 +126,14 @@ class CailinAccessibilityService : AccessibilityService() {
      * windows when rootInActiveWindow is transiently null during UI transitions.
      */
     fun findActiveRoot(): AccessibilityNodeInfo? {
-        runCatching { rootInActiveWindow }
-            .getOrNull()
-            ?.let { root ->
-                runCatching { root.refresh() }
-                return root
+        val directRoot = runCatching { rootInActiveWindow }.getOrNull()
+        if (directRoot != null) {
+            runCatching { directRoot.refresh() }
+            val hasChildren = runCatching { directRoot.childCount > 0 }.getOrDefault(false)
+            if (hasChildren) {
+                return directRoot
             }
+        }
 
         val winList = runCatching { windows }.getOrNull().orEmpty()
         val prioritized = winList
@@ -148,10 +154,12 @@ class CailinAccessibilityService : AccessibilityService() {
             val root = runCatching { win.root }.getOrNull()
             if (root != null) {
                 runCatching { root.refresh() }
-                return root
+                if (runCatching { root.childCount > 0 }.getOrDefault(true)) {
+                    return root
+                }
             }
         }
-        return null
+        return directRoot
     }
 
     fun <T> runOnWorkerBlocking(timeoutMs: Long = 2_500L, block: () -> T): T? {

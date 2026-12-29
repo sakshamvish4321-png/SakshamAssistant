@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import com.cailin.assistant.data.CailinConstants
@@ -26,6 +27,7 @@ class MicRecorder(
     private var audioRecord: AudioRecord? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
+    private var agc: AutomaticGainControl? = null
     private var lastReportedLevel = -1f
 
     @SuppressLint("MissingPermission")
@@ -121,6 +123,11 @@ class MicRecorder(
                 NoiseSuppressor.create(sessionId)?.apply { enabled = true }
             }.getOrNull()
         }
+        if (AutomaticGainControl.isAvailable()) {
+            agc = runCatching {
+                AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+            }.getOrNull()
+        }
     }
 
     private fun computeRmsLevel(bytes: ByteArray, length: Int): Float {
@@ -149,8 +156,10 @@ class MicRecorder(
         }
         runCatching { aec?.release() }
         runCatching { ns?.release() }
+        runCatching { agc?.release() }
         aec = null
         ns = null
+        agc = null
         runCatching { record?.release() }
         onAudioLevel(0f)
     }

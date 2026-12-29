@@ -40,8 +40,10 @@ class AiCallScreeningStore(
     fun updateSettings(transform: (AiCallScreeningSettings) -> AiCallScreeningSettings) {
         val next = transform(_settings.value).let { s ->
             val maxSec = s.maxCallDurationSec.coerceIn(30, 300)
+            val delaySec = s.autoAnswerDelaySec.coerceIn(5, 30)
             val retention = s.recordingRetentionDays.coerceIn(0, 90)
             s.copy(
+                autoAnswerDelaySec = delaySec,
                 maxCallDurationSec = maxSec,
                 recordingRetentionDays = retention,
                 aiServiceNumber = s.aiServiceNumber.trim(),

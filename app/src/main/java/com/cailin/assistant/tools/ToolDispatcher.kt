@@ -209,7 +209,11 @@ class ToolDispatcher(
             enabled = args.bool("enabled", true),
             customInstructions = args.str("custom_instructions")
         )
-        "get_screened_calls" -> directTools.getScreenedCalls(args.int("limit", 8))
+        "get_screened_calls" -> directTools.getScreenedCalls(
+            limit = args.int("limit", 8),
+            query = args.str("query"),
+            onlyUnread = args.bool("only_unread", false)
+        )
         "send_call_quick_reply" -> directTools.sendCallQuickReply(args.str("text"))
         "takeover_screened_call" -> directTools.takeoverScreenedCall()
         "media_control" -> directTools.mediaControl(args.str("action"))

@@ -49,6 +49,9 @@ import com.cailin.assistant.system.FileSearchHelper
 import com.cailin.assistant.system.ReminderStore
 import com.cailin.assistant.web.WebIntelligenceClient
 import kotlinx.coroutines.runBlocking
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -451,15 +454,44 @@ class DirectTools(
         }
     }
 
-    fun getScreenedCalls(limit: Int): JsonObject {
+    fun getScreenedCalls(
+        limit: Int,
+        query: String = "",
+        onlyUnread: Boolean = false
+    ): JsonObject {
         val store = aiCallScreeningStore ?: return err("unavailable", "Call screening store unavailable.")
-        val items = store.records.value.take(limit.coerceIn(1, 20))
+        val q = query.trim().lowercase()
+        val timeFmt = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
+        val all = store.records.value
+        val filtered = all.filter { rec ->
+            if (onlyUnread && !rec.unread) return@filter false
+            if (q.isBlank()) return@filter true
+            rec.callerName.lowercase().contains(q) ||
+                rec.callerNumber.lowercase().contains(q) ||
+                rec.tag.label.lowercase().contains(q) ||
+                rec.reasonSummary.lowercase().contains(q) ||
+                rec.transcript.any { it.text.lowercase().contains(q) }
+        }.take(limit.coerceIn(1, 20))
+
         return JsonObject().apply {
             addProperty("ok", true)
-            addProperty("count", items.size)
+            addProperty("total_stored", all.size)
+            addProperty("unread_count", all.count { it.unread })
+            addProperty("count", filtered.size)
             add("calls", JsonArray().apply {
-                items.forEach { rec ->
-                    add("${rec.bestTitle()} [${rec.tag.label}]: ${rec.reasonSummary.ifBlank { "No summary" }}")
+                filtered.forEach { rec ->
+                    val whenText = timeFmt.format(Date(rec.startedAtMs))
+                    val snippet = rec.transcript
+                        .filter { it.speaker == "caller" }
+                        .take(3)
+                        .joinToString(" | ") { it.text }
+                        .take(180)
+                    add(
+                        "${rec.bestTitle()} (${rec.callerNumber.ifBlank { "no number" }}) " +
+                            "at $whenText [${rec.tag.label}, ${rec.durationSec}s]: " +
+                            "${rec.reasonSummary.ifBlank { "No summary" }}" +
+                            if (snippet.isNotBlank()) " | Caller said: $snippet" else ""
+                    )
                 }
             })
         }

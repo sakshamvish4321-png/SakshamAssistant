@@ -234,6 +234,11 @@ class LiveVoiceSession(
                 }
             }
 
+            is LiveEvent.InputTranscript,
+            is LiveEvent.OutputTranscript -> {
+                lastActivityMs.set(System.currentTimeMillis())
+            }
+
             is LiveEvent.Interrupted -> {
                 lastActivityMs.set(System.currentTimeMillis())
                 pcmPlayer?.interrupt()
@@ -359,9 +364,9 @@ class LiveVoiceSession(
         var peaks = 0
         while (i + 1 < bytes.size) {
             val sample = ((bytes[i + 1].toInt() shl 8) or (bytes[i].toInt() and 0xFF)).toShort()
-            if (sample > 1100 || sample < -1100) {
+            if (sample > 750 || sample < -750) {
                 peaks++
-                if (peaks > 12) return true
+                if (peaks > 8) return true
             }
             i += 4
         }

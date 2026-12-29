@@ -46,7 +46,12 @@ import com.cailin.assistant.callscreening.CallTag
 import com.cailin.assistant.callscreening.ForwardingMode
 import com.cailin.assistant.callscreening.LiveScreeningSessionState
 import com.cailin.assistant.callscreening.Phase0TestEvent
+import com.cailin.assistant.callscreening.RootCallHelper
 import com.cailin.assistant.callscreening.ScreenedCallRecord
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 import com.cailin.assistant.ui.settings.ChipSelectorRow
 import com.cailin.assistant.ui.settings.Hairline
 import com.cailin.assistant.ui.settings.MinimalInputField
@@ -118,6 +123,10 @@ fun AiCallScreeningPanel(
                     Text(
                         text = when {
                             liveState.isLive -> "live screening active"
+                            liveState.autoAnswerCountdownSec > 0 ->
+                                "ringing · Equal AI in ${liveState.autoAnswerCountdownSec}s"
+                            settings.equalAiAutoAnswerEnabled ->
+                                "equal ai: ${settings.autoAnswerDelaySec}s ring -> auto-answer"
                             settings.phase0TestMode -> "phase 0 test mode active"
                             settings.enabled -> "screening unknown callers (${settings.forwardingMode.label})"
                             else -> "off · contacts & unknown calls ring normally"
@@ -635,11 +644,101 @@ private fun SetupAndPhase0Tab(
     hairline: androidx.compose.ui.unit.Dp
 ) {
     val palette = LocalCailinPalette.current
+    val uiScope = rememberCoroutineScope()
+    var rootCheckStatus by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Equal AI 10s Auto-Answer & Root Call Control
+        SectionLabel("0. equal ai (10s ring -> auto answer & talk)")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    onUpdateSettings {
+                        it.copy(
+                            equalAiAutoAnswerEnabled = !it.equalAiAutoAnswerEnabled,
+                            enabled = if (!it.equalAiAutoAnswerEnabled) true else it.enabled
+                        )
+                    }
+                }
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("equal ai auto-answer mode", style = CailinTextStyles.body, color = palette.foreground)
+            Text(
+                text = if (settings.equalAiAutoAnswerEnabled) "on (${settings.autoAnswerDelaySec}s)" else "off",
+                style = CailinTextStyles.actionMono,
+                color = if (settings.equalAiAutoAnswerEnabled) palette.glowCyan else palette.secondary
+            )
+        }
+        Text("ring duration before cailin answers", style = CailinTextStyles.statusMono, color = palette.secondary)
+        ChipSelectorRow(
+            options = listOf("5s", "10s", "15s", "20s"),
+            selected = "${settings.autoAnswerDelaySec}s",
+            onSelect = { lbl ->
+                val sec = lbl.removeSuffix("s").toIntOrNull() ?: 10
+                onUpdateSettings { it.copy(autoAnswerDelaySec = sec) }
+            }
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    onUpdateSettings { it.copy(equalAiTalkToSavedContacts = !it.equalAiTalkToSavedContacts) }
+                }
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("saved contacts: human-like chat", style = CailinTextStyles.body, color = palette.foreground)
+            Text(
+                text = if (settings.equalAiTalkToSavedContacts) "on" else "ring only",
+                style = CailinTextStyles.statusMono,
+                color = palette.accent
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    onUpdateSettings { it.copy(useRootForCallControl = !it.useRootForCallControl) }
+                }
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("root (su) call control & audio boost", style = CailinTextStyles.body, color = palette.foreground)
+            Text(
+                text = if (settings.useRootForCallControl) "on" else "off",
+                style = CailinTextStyles.actionMono,
+                color = if (settings.useRootForCallControl) palette.glowCyan else palette.secondary
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "test root access",
+                style = CailinTextStyles.actionMono,
+                color = palette.glowCyan,
+                modifier = Modifier.clickable {
+                    rootCheckStatus = "checking su..."
+                    uiScope.launch {
+                        val res = withContext(Dispatchers.IO) { RootCallHelper.testRootAccess() }
+                        rootCheckStatus = res.message
+                    }
+                }
+            )
+            if (rootCheckStatus.isNotBlank()) {
+                Text(rootCheckStatus, style = CailinTextStyles.statusMono, color = palette.foreground)
+            }
+        }
+
+        Hairline(hairline)
+
         // Onboarding: Role & Unknown-only toggle
         SectionLabel("1. permissions & screening scope")
         Row(

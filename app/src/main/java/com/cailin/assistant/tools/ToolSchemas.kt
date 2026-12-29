@@ -213,8 +213,12 @@ object ToolSchemas {
             add(
                 fn(
                     "get_screened_calls",
-                    "List recent AI-screened unknown calls with category tags and summaries.",
-                    mapOf("limit" to prop("integer", "Maximum calls to return (1 to 20)"))
+                    "List AI-answered or screened calls (saved contacts and unknown callers) with caller info, timestamp, tag, summary, and transcript snippets.",
+                    mapOf(
+                        "limit" to prop("integer", "Maximum calls to return (1 to 20)"),
+                        "query" to prop("string", "Optional caller name, number, or keyword to filter"),
+                        "only_unread" to prop("boolean", "If true, return only unread/new call reports")
+                    )
                 )
             )
             add(

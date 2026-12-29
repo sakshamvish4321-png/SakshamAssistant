@@ -16,6 +16,8 @@ data class FunctionCallPayload(
 sealed class LiveEvent {
     data object SetupComplete : LiveEvent()
     data class AudioChunk(val pcmBytes: ByteArray) : LiveEvent()
+    data class InputTranscript(val text: String) : LiveEvent()
+    data class OutputTranscript(val text: String) : LiveEvent()
     data object Interrupted : LiveEvent()
     data object TurnComplete : LiveEvent()
     data class ToolCall(val calls: List<FunctionCallPayload>) : LiveEvent()
@@ -32,7 +34,8 @@ object LiveProtocol {
     fun buildSetupPayload(
         voiceName: String,
         systemInstruction: String,
-        includeTools: Boolean = true
+        includeTools: Boolean = true,
+        includeOutputTranscription: Boolean = false
     ): String {
         val root = JsonObject()
         val setup = JsonObject().apply {
@@ -66,6 +69,9 @@ object LiveProtocol {
             })
 
             add("inputAudioTranscription", JsonObject())
+            if (includeOutputTranscription) {
+                add("outputAudioTranscription", JsonObject())
+            }
 
             if (includeTools) {
                 add("tools", ToolSchemas.buildToolsArray())
@@ -165,6 +171,14 @@ object LiveProtocol {
             val server = root.getAsJsonObject("serverContent")
             if (server.get("interrupted")?.asBoolean == true) {
                 events.add(LiveEvent.Interrupted)
+            }
+            val inTx = server.getAsJsonObject("inputTranscription")?.get("text")?.asString?.trim().orEmpty()
+            if (inTx.isNotEmpty()) {
+                events.add(LiveEvent.InputTranscript(inTx))
+            }
+            val outTx = server.getAsJsonObject("outputTranscription")?.get("text")?.asString?.trim().orEmpty()
+            if (outTx.isNotEmpty()) {
+                events.add(LiveEvent.OutputTranscript(outTx))
             }
             val modelTurn = server.get("modelTurn")
             if (modelTurn != null && modelTurn.isJsonObject) {

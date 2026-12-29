@@ -6,9 +6,11 @@ import com.cailin.assistant.callscreening.AiCallScreeningSettings
 import com.cailin.assistant.callscreening.AiCallScreeningStore
 import com.cailin.assistant.callscreening.CallScreeningRules
 import com.cailin.assistant.callscreening.CallTag
+import com.cailin.assistant.callscreening.EqualAiPromptBuilder
 import com.cailin.assistant.callscreening.ForwardingMode
 import com.cailin.assistant.callscreening.ScreenedCallRecord
 import com.cailin.assistant.callscreening.ScreeningDecisionType
+import com.cailin.assistant.callscreening.ScreeningTranscriptLine
 import com.cailin.assistant.data.DataMigrationManager
 import com.cailin.assistant.tools.ToolSchemas
 import org.junit.Assert.assertEquals
@@ -165,7 +167,95 @@ class AiCallScreeningAndWakeTest {
         assertTrue(raw.contains("\"get_screened_calls\""))
         assertTrue(raw.contains("\"send_call_quick_reply\""))
         assertTrue(raw.contains("\"takeover_screened_call\""))
+        assertTrue(raw.contains("\"only_unread\""))
         assertEquals(CallTag.DELIVERY, CallTag.fromLabel("delivery"))
         assertEquals(listOf(5, 6), DataMigrationManager.planMigrationSteps(4))
+    }
+
+    @Test
+    fun equalAi10sAutoAnswerRulesAndPromptsWorkCorrectly() {
+        val equalCfg = AiCallScreeningSettings(
+            enabled = true,
+            equalAiAutoAnswerEnabled = true,
+            autoAnswerDelaySec = 10,
+            equalAiTalkToSavedContacts = true,
+            aiServiceNumber = "+918040001234"
+        )
+
+        // Equal AI mode must let incoming calls ring first (not immediately reject)
+        val decision = CallScreeningRules.evaluateIncomingCall(
+            settings = equalCfg,
+            callerNumber = "+919876543210",
+            isKnownContact = false,
+            isOnline = true,
+            isTemporaryTakeoverAllowed = false
+        )
+        assertEquals(ScreeningDecisionType.ALLOW_RING, decision.type)
+        assertEquals("equal_ai_ring_timer", decision.reason)
+
+        // Should auto-answer both saved contacts (when enabled) and unknown callers when online
+        assertTrue(
+            CallScreeningRules.shouldAutoAnswerAfterDelay(
+                settings = equalCfg,
+                callerNumber = "+919876543210",
+                isKnownContact = true,
+                isOnline = true,
+                isTemporaryTakeoverAllowed = false
+            )
+        )
+        assertFalse(
+            CallScreeningRules.shouldAutoAnswerAfterDelay(
+                settings = equalCfg.copy(equalAiTalkToSavedContacts = false),
+                callerNumber = "+919876543210",
+                isKnownContact = true,
+                isOnline = true,
+                isTemporaryTakeoverAllowed = false
+            )
+        )
+        // Loop guard: never auto-answer our own AI DID
+        assertFalse(
+            CallScreeningRules.shouldAutoAnswerAfterDelay(
+                settings = equalCfg,
+                callerNumber = "08040001234",
+                isKnownContact = false,
+                isOnline = true,
+                isTemporaryTakeoverAllowed = false
+            )
+        )
+
+        val savedPrompt = EqualAiPromptBuilder.buildCallPrompt(
+            ownerName = "Saksham",
+            callerName = "Rahul",
+            callerNumber = "+919876543210",
+            isKnownContact = true,
+            delaySec = 10,
+            customInstructions = "",
+            maxCallSec = 180
+        )
+        assertTrue(savedPrompt.contains("SAVED CONTACT"))
+        assertTrue(savedPrompt.contains("Rahul"))
+
+        val unknownPrompt = EqualAiPromptBuilder.buildCallPrompt(
+            ownerName = "Saksham",
+            callerName = "",
+            callerNumber = "+919811223344",
+            isKnownContact = false,
+            delaySec = 10,
+            customInstructions = "Ask delivery rider to leave at gate",
+            maxCallSec = 180
+        )
+        assertTrue(unknownPrompt.contains("UNKNOWN caller"))
+        assertTrue(unknownPrompt.contains("INFORMATION TO GATHER"))
+
+        val (tag, summary) = EqualAiPromptBuilder.buildSummaryFromTranscript(
+            callerName = "",
+            callerNumber = "+919811223344",
+            isKnownContact = false,
+            transcript = listOf(
+                ScreeningTranscriptLine(speaker = "caller", text = "Main Amit bol raha hoon Amazon parcel gate par hai.")
+            )
+        )
+        assertEquals(CallTag.DELIVERY, tag)
+        assertTrue(summary.contains("Amit"))
     }
 }

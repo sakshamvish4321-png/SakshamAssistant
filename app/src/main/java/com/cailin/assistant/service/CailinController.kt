@@ -29,6 +29,9 @@ import com.cailin.assistant.call.DuringCallVoicePolicy
 import com.cailin.assistant.call.FloatingDuringCallOverlayService
 import com.cailin.assistant.callscreening.AiCallScreeningClient
 import com.cailin.assistant.callscreening.AiCallScreeningStore
+import com.cailin.assistant.callscreening.CallScreeningRules
+import com.cailin.assistant.callscreening.EqualAiCallSession
+import com.cailin.assistant.callscreening.RootCallHelper
 import com.cailin.assistant.data.ApiKeyStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
@@ -185,8 +188,22 @@ class CailinController private constructor(context: Context) {
     val wakePulseTrigger: StateFlow<Long> = _wakePulseTrigger.asStateFlow()
 
     private var errorJob: Job? = null
+    private var equalAiTimerJob: Job? = null
+    private var equalAiArmedCallId: String = ""
     private var transientErrorActive = false
     private var liveSessionActive = false
+
+    private val equalAiCallSession = EqualAiCallSession(
+        context = appContext,
+        scope = scope,
+        clientBridge = aiCallScreeningClient,
+        onRequestHangup = {
+            val res = callStateManager.endActiveCall()
+            if (!res.ok && aiCallScreeningStore.currentSettings().useRootForCallControl) {
+                RootCallHelper.endCallViaRoot()
+            }
+        }
+    )
 
     private val wakeWordEngine = WakeWordEngine(
         context = appContext,
@@ -249,12 +266,23 @@ class CailinController private constructor(context: Context) {
             ChimePlayer.suppressedForCall = ongoing
             if (ongoing) {
                 voicePreviewPlayer.stop()
-                if (snap.phase == CallPhase.ACTIVE && liveSessionActive) {
-                    // Never speak over an active cellular conversation.
-                    liveSession.requestStop()
+                if (snap.phase == CallPhase.INCOMING) {
+                    maybeStartEqualAiRingTimer(snap)
+                } else if (snap.phase == CallPhase.ACTIVE) {
+                    // User answered manually before timer expired, OR Equal AI answered it.
+                    if (equalAiTimerJob?.isActive == true) {
+                        cancelEqualAiRingTimer()
+                    }
+                    if (liveSessionActive) {
+                        liveSession.requestStop()
+                    }
                 }
                 ensureWakeWordState()
             } else if (snap.phase == CallPhase.IDLE || snap.phase == CallPhase.DISCONNECTED) {
+                cancelEqualAiRingTimer()
+                if (equalAiCallSession.isActive()) {
+                    equalAiCallSession.stop()
+                }
                 FloatingDuringCallOverlayService.stop(appContext)
                 ensureWakeWordState()
             }
@@ -352,6 +380,7 @@ class CailinController private constructor(context: Context) {
                 val pauseForCall = callStateManager.isCallActiveOrRinging() &&
                     ctrl.duringCallVoicePolicy == DuringCallVoicePolicy.PAUSE_ALL_VOICE
                 if (liveSessionActive ||
+                    equalAiCallSession.isActive() ||
                     !preferences.isWakeWordEnabled() ||
                     !hasMicPermission() ||
                     ctrl.voiceListeningPaused ||
@@ -658,15 +687,132 @@ class CailinController private constructor(context: Context) {
         }
     }
 
+    private fun maybeStartEqualAiRingTimer(snap: com.cailin.assistant.call.ActiveCallSnapshot) {
+        val cfg = aiCallScreeningStore.currentSettings()
+        val callerNumber = snap.phoneNumber.trim()
+        val resolvedName = snap.displayName.ifBlank {
+            if (callerNumber.isNotBlank()) ContactsHelper.lookupCallerName(appContext, callerNumber) else ""
+        }
+        val isKnownContact = resolvedName.isNotBlank()
+        val isOnline = networkMonitor.isOnline.value
+        val takeoverAllowed = aiCallScreeningStore.isTemporaryTakeoverAllowed(callerNumber)
+
+        if (!CallScreeningRules.shouldAutoAnswerAfterDelay(
+                settings = cfg,
+                callerNumber = callerNumber,
+                isKnownContact = isKnownContact,
+                isOnline = isOnline,
+                isTemporaryTakeoverAllowed = takeoverAllowed
+            )
+        ) {
+            return
+        }
+
+        val callToken = snap.callId.ifBlank { "ring_${snap.startedAtMs}" }
+        if (equalAiArmedCallId == callToken && equalAiTimerJob?.isActive == true) return
+        equalAiTimerJob?.cancel()
+        equalAiArmedCallId = callToken
+
+        val label = resolvedName.ifBlank { callerNumber.ifBlank { "Unknown Caller" } }
+        val delaySec = cfg.autoAnswerDelaySec.coerceIn(5, 30)
+        DiagnosticLogger.log("EqualAI", "Ring countdown started: ${delaySec}s for $label (saved=$isKnownContact)")
+
+        equalAiTimerJob = scope.launch {
+            for (secLeft in delaySec downTo 1) {
+                val curPhase = callStateManager.callSnapshot.value.phase
+                if (curPhase != CallPhase.INCOMING) {
+                    aiCallScreeningClient.updateCountdownStatus("", 0)
+                    return@launch
+                }
+                aiCallScreeningClient.updateCountdownStatus(label, secLeft)
+                delay(1_000L)
+            }
+
+            if (callStateManager.callSnapshot.value.phase != CallPhase.INCOMING) {
+                aiCallScreeningClient.updateCountdownStatus("", 0)
+                return@launch
+            }
+            aiCallScreeningClient.updateCountdownStatus("", 0)
+
+            val key = apiKeyStore.getKey()
+            if (key.isBlank()) {
+                DiagnosticLogger.log("EqualAI", "Skipped auto-answer: Gemini API key missing")
+                return@launch
+            }
+
+            // Release wake word / live mic BEFORE auto-answering the call.
+            synchronized(micTransitionLock) {
+                wakeWordEngine.stop()
+            }
+            if (liveSessionActive) {
+                liveSession.requestStop()
+            }
+
+            val ans = callStateManager.answerIncomingCall()
+            val answered = if (ans.ok) {
+                true
+            } else if (cfg.useRootForCallControl) {
+                RootCallHelper.answerCallViaRoot()
+            } else {
+                false
+            }
+            if (!answered) {
+                DiagnosticLogger.log("EqualAI", "Auto-answer failed: ${ans.message}")
+                ensureWakeWordState()
+                return@launch
+            }
+
+            // Wait briefly for telecom audio route to enter active call state before opening mic/speaker.
+            delay(500L)
+            callStateManager.setSpeakerphone(true)
+            equalAiCallSession.start(
+                apiKey = key,
+                voiceName = preferences.getVoice(),
+                ownerName = preferences.getUserName(),
+                callerNumber = callerNumber,
+                callerName = resolvedName,
+                isKnownContact = isKnownContact,
+                settings = cfg
+            )
+        }
+    }
+
+    private fun cancelEqualAiRingTimer() {
+        equalAiTimerJob?.cancel()
+        equalAiTimerJob = null
+        equalAiArmedCallId = ""
+        aiCallScreeningClient.updateCountdownStatus("", 0)
+    }
+
     fun requestScreeningTakeover() {
+        if (equalAiCallSession.isActive()) {
+            equalAiCallSession.stop(reasonOverride = "Call taken over by owner.", takenOver = true)
+            callStateManager.setSpeakerphone(false)
+            ensureWakeWordState()
+            return
+        }
         aiCallScreeningClient.requestTakeover()
     }
 
     fun sendScreeningQuickReply(reply: String) {
+        if (equalAiCallSession.isActive()) {
+            aiCallScreeningClient.appendOnDeviceTranscript("user", reply)
+            equalAiCallSession.sendQuickReply(reply)
+            return
+        }
         aiCallScreeningClient.sendQuickReply(reply)
     }
 
     fun endAiScreeningCall() {
+        if (equalAiCallSession.isActive()) {
+            equalAiCallSession.stop(reasonOverride = "Screening ended by user.")
+            val res = callStateManager.endActiveCall()
+            if (!res.ok && aiCallScreeningStore.currentSettings().useRootForCallControl) {
+                RootCallHelper.endCallViaRoot()
+            }
+            ensureWakeWordState()
+            return
+        }
         aiCallScreeningClient.endScreeningCall()
     }
 

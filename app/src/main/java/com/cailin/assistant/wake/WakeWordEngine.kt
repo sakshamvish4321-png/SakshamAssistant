@@ -64,16 +64,17 @@ class WakeWordEngine(
 
     private val phoneticWakeAliases: Set<String> = setOf(
         "hey caitlin", "hey kay lin", "hey kay lynn", "hey kaelin", "hey kalin",
+        "hey kailin", "hey sailin", "hey caylin", "hey cailyn",
         "hey colin", "hey kellen", "hey cullen", "hey helen", "hey ellen",
         "hey cay lin", "hey kelly", "hey kaylin", "a caitlin", "a cailin", "a kay lin",
         "hi caitlin", "hi kay lin", "hi kay lynn", "hi kaelin", "hi kalin",
-        "hi colin", "hi kellen", "high caitlin", "high kay lin",
-        "hello caitlin", "hello kay lin", "hello kay lynn", "hello kaelin",
-        "hello kalin", "hello colin", "hello kellen",
-        "sun caitlin", "soon cailin", "soon caitlin", "sun kalin",
-        "ok caitlin", "okay caitlin", "ok kay lin", "okay kay lin",
+        "hi kailin", "hi cailin", "hi colin", "hi kellen", "high caitlin", "high kay lin",
+        "hello caitlin", "hello cailin", "hello kay lin", "hello kay lynn", "hello kaelin",
+        "hello kalin", "hello kailin", "hello colin", "hello kellen",
+        "sun caitlin", "soon cailin", "soon caitlin", "sun kalin", "suno cailin", "suno caitlin",
+        "ok caitlin", "okay caitlin", "ok kailin", "okay kailin", "ok kay lin", "okay kay lin",
         "ok kaelin", "okay kaelin", "ok kalin", "okay kalin",
-        "ok cay lin", "caitlin", "kaelin", "kalin", "kay lin"
+        "ok cay lin", "caitlin", "kaelin", "kalin", "kailin", "kay lin"
     )
 
     private fun buildActivePhrases(overridePhrases: List<String>? = null): Pair<Set<String>, String> {
@@ -173,11 +174,12 @@ class WakeWordEngine(
                     if (read <= 0) {
                         if (read < 0 && running.get()) {
                             consecutiveErrors++
-                            if (consecutiveErrors > 6) {
+                            if (consecutiveErrors > 20) {
                                 DiagnosticLogger.log("Wake", "Mic read aborted ($read)")
+                                _status.value = _status.value.copy(running = false, statusText = "mic interrupted")
                                 break
                             }
-                            runCatching { Thread.sleep(350) }
+                            runCatching { Thread.sleep((250L * consecutiveErrors).coerceAtMost(1_500L)) }
                             val reopened = openMicWithFallback(minBuf)
                             if (reopened != null) {
                                 val prev = activeRecord
@@ -186,6 +188,7 @@ class WakeWordEngine(
                                 activeRecord = reopened
                                 audioRecord = reopened
                                 enableNoiseSuppressor(reopened.audioSessionId)
+                                consecutiveErrors = 0
                             }
                         }
                         continue

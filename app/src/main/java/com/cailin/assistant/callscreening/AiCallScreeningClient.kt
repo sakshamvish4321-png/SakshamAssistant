@@ -225,6 +225,92 @@ class AiCallScreeningClient(
         }
     }
 
+    fun updateCountdownStatus(callerLabel: String, secondsRemaining: Int) {
+        val cur = _liveState.value
+        if (cur.isLive) return
+        _liveState.value = if (secondsRemaining > 0) {
+            cur.copy(
+                callerLabel = callerLabel.ifBlank { "Incoming Call" },
+                autoAnswerCountdownSec = secondsRemaining,
+                connectionStatus = "ringing · Equal AI in ${secondsRemaining}s"
+            )
+        } else {
+            cur.copy(
+                autoAnswerCountdownSec = 0,
+                connectionStatus = if (cur.connectionStatus.startsWith("ringing")) "idle" else cur.connectionStatus
+            )
+        }
+    }
+
+    fun beginOnDeviceSession(
+        callId: String,
+        callerNumber: String,
+        callerLabel: String,
+        initialTag: CallTag,
+        status: String,
+        maxDurationSec: Int
+    ) {
+        val state = LiveScreeningSessionState(
+            callId = callId,
+            callerNumber = callerNumber,
+            callerLabel = callerLabel,
+            isLive = true,
+            isDemo = false,
+            connectionStatus = status,
+            tag = initialTag,
+            detectedReason = status,
+            waveformLevel = 0.25f,
+            elapsedSec = 0,
+            maxDurationSec = maxDurationSec,
+            autoAnswerCountdownSec = 0,
+            transcript = emptyList()
+        )
+        _liveState.value = state
+        AiCallScreeningNotification.showLiveCallerCard(appContext, state)
+        startElapsedTimer(maxDurationSec)
+    }
+
+    fun appendOnDeviceTranscript(speaker: String, chunkText: String) {
+        val clean = chunkText.trim()
+        if (clean.isEmpty()) return
+        val cur = _liveState.value
+        val existing = cur.transcript
+        val last = existing.lastOrNull()
+        val updatedList = if (last != null && last.speaker == speaker && last.text.length < 220) {
+            val sep = if (last.text.endsWith(" ") || clean.startsWith("'") || clean.startsWith(".") || clean.startsWith(",")) "" else " "
+            existing.dropLast(1) + last.copy(text = (last.text + sep + clean).trim())
+        } else {
+            existing + ScreeningTranscriptLine(speaker = speaker, text = clean)
+        }
+        val next = cur.copy(
+            transcript = updatedList,
+            waveformLevel = if (speaker == "ai") 0.72f else 0.56f
+        )
+        _liveState.value = next
+        AiCallScreeningNotification.showLiveCallerCard(appContext, next)
+    }
+
+    fun updateOnDeviceWave(level: Float) {
+        val cur = _liveState.value
+        if (!cur.isLive) return
+        _liveState.value = cur.copy(waveformLevel = level.coerceIn(0f, 1f))
+    }
+
+    fun finishOnDeviceSession(
+        summary: String,
+        tag: CallTag,
+        durationSec: Int,
+        takenOver: Boolean = false
+    ) {
+        finishLiveSession(
+            summary = summary,
+            tag = tag,
+            recordingUrl = "",
+            durationSec = durationSec,
+            takenOver = takenOver
+        )
+    }
+
     fun sendQuickReply(replyText: String) {
         val clean = replyText.trim()
         if (clean.isEmpty()) return
