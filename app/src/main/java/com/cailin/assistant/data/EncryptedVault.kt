@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Base64
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.google.gson.JsonParser
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -106,6 +107,23 @@ class EncryptedVault(context: Context) {
 
             val b64 = { bytes: ByteArray -> Base64.encodeToString(bytes, Base64.NO_WRAP) }
             return """{"format":"cailin_encrypted_backup_v1","kdf":"PBKDF2WithHmacSHA256","iter":$PBKDF2_ITERATIONS,"salt":"${b64(salt)}","iv":"${b64(iv)}","ciphertext":"${b64(encrypted)}"}"""
+        }
+
+        fun decryptWithPassphrase(rawJson: String, passphrase: String): String {
+            val obj = JsonParser.parseString(rawJson).asJsonObject
+            val format = obj.get("format")?.asString.orEmpty()
+            require(format == "cailin_encrypted_backup_v1") { "Unsupported backup format" }
+            val iter = obj.get("iter")?.asInt?.coerceIn(10_000, 500_000) ?: PBKDF2_ITERATIONS
+            val salt = Base64.decode(obj.get("salt")?.asString.orEmpty(), Base64.DEFAULT)
+            val iv = Base64.decode(obj.get("iv")?.asString.orEmpty(), Base64.DEFAULT)
+            val ciphertext = Base64.decode(obj.get("ciphertext")?.asString.orEmpty(), Base64.DEFAULT)
+
+            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            val spec = PBEKeySpec(passphrase.toCharArray(), salt, iter, KEY_LENGTH_BITS)
+            val key = SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            return String(cipher.doFinal(ciphertext), Charsets.UTF_8)
         }
 
         private fun deriveKey(passphrase: String, salt: ByteArray): SecretKeySpec {

@@ -27,13 +27,16 @@ data class LlmRouterConfig(
     val voiceEnginePolicy: VoiceEnginePolicy = VoiceEnginePolicy.ONLINE_LIVE,
     val preferredProvider: LlmProviderType = LlmProviderType.GEMINI,
     val reasoningMode: Boolean = false,
-    val geminiFastModel: String = "gemini-2.5-flash",
-    val geminiReasoningModel: String = "gemini-2.5-pro",
+    val geminiLiveModel: String = CailinConstants.DEFAULT_GEMINI_LIVE_MODEL,
+    val geminiFastModel: String = CailinConstants.DEFAULT_GEMINI_FAST_MODEL,
+    val geminiReasoningModel: String = CailinConstants.DEFAULT_GEMINI_REASONING_MODEL,
     val openaiModel: String = "gpt-4o-mini",
     val anthropicModel: String = "claude-sonnet-4-20250514",
     val customBaseUrl: String = "",
     val customModel: String = ""
-)
+) {
+    fun effectiveGeminiLiveModel(): String = CailinConstants.normalizeGeminiLiveModel(geminiLiveModel)
+}
 
 /**
  * Encrypted configuration store for Multi-LLM providers, API keys (OpenAI/Anthropic/Custom/GitHub),
@@ -66,12 +69,20 @@ class LlmProviderStore(private val vault: EncryptedVault) {
         it.copy(reasoningMode = enabled)
     }
 
-    fun setGeminiModels(fast: String, reasoning: String) = update {
-        val f = fast.trim().ifEmpty { "gemini-2.5-flash" }
-        val r = reasoning.trim().ifEmpty { "gemini-2.5-pro" }
+    fun setGeminiLiveModel(liveModel: String) = update {
+        val clean = CailinConstants.normalizeGeminiLiveModel(liveModel)
+        vault.putString(KEY_GEMINI_LIVE, clean)
+        it.copy(geminiLiveModel = clean)
+    }
+
+    fun setGeminiModels(fast: String, reasoning: String, live: String? = null) = update {
+        val f = CailinConstants.normalizeGeminiTextModel(fast, CailinConstants.DEFAULT_GEMINI_FAST_MODEL)
+        val r = CailinConstants.normalizeGeminiTextModel(reasoning, CailinConstants.DEFAULT_GEMINI_REASONING_MODEL)
+        val l = if (live != null) CailinConstants.normalizeGeminiLiveModel(live) else it.geminiLiveModel
         vault.putString(KEY_GEMINI_FAST, f)
         vault.putString(KEY_GEMINI_REASONING, r)
-        it.copy(geminiFastModel = f, geminiReasoningModel = r)
+        if (live != null) vault.putString(KEY_GEMINI_LIVE, l)
+        it.copy(geminiFastModel = f, geminiReasoningModel = r, geminiLiveModel = l)
     }
 
     fun setOpenAiConfig(apiKey: String?, model: String?) {
@@ -126,8 +137,11 @@ class LlmProviderStore(private val vault: EncryptedVault) {
             voiceEnginePolicy = voicePol,
             preferredProvider = prefProv,
             reasoningMode = vault.getBoolean(KEY_REASONING_MODE, false),
-            geminiFastModel = vault.getString(KEY_GEMINI_FAST, "gemini-2.5-flash"),
-            geminiReasoningModel = vault.getString(KEY_GEMINI_REASONING, "gemini-2.5-pro"),
+            geminiLiveModel = CailinConstants.normalizeGeminiLiveModel(
+                vault.getString(KEY_GEMINI_LIVE, CailinConstants.DEFAULT_GEMINI_LIVE_MODEL)
+            ),
+            geminiFastModel = vault.getString(KEY_GEMINI_FAST, CailinConstants.DEFAULT_GEMINI_FAST_MODEL),
+            geminiReasoningModel = vault.getString(KEY_GEMINI_REASONING, CailinConstants.DEFAULT_GEMINI_REASONING_MODEL),
             openaiModel = vault.getString(KEY_OPENAI_MODEL, "gpt-4o-mini"),
             anthropicModel = vault.getString(KEY_ANTHROPIC_MODEL, "claude-sonnet-4-20250514"),
             customBaseUrl = vault.getString(KEY_CUSTOM_URL, ""),
@@ -144,6 +158,7 @@ class LlmProviderStore(private val vault: EncryptedVault) {
         const val KEY_VOICE_POLICY = "llm_voice_policy"
         const val KEY_PREFERRED_PROVIDER = "llm_preferred_provider"
         const val KEY_REASONING_MODE = "llm_reasoning_mode"
+        const val KEY_GEMINI_LIVE = "llm_gemini_live"
         const val KEY_GEMINI_FAST = "llm_gemini_fast"
         const val KEY_GEMINI_REASONING = "llm_gemini_reasoning"
         const val KEY_OPENAI_API = "llm_openai_api_key"

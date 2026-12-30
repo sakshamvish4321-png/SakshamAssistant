@@ -12,6 +12,7 @@ import com.cailin.assistant.callscreening.AiCallScreeningStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.ChatHistoryStore
+import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
@@ -53,7 +54,8 @@ class ToolDispatcher(
     callNotesStore: CallNotesStore,
     messageDraftStore: MessageDraftStore,
     aiCallScreeningStore: AiCallScreeningStore? = null,
-    aiCallScreeningClient: AiCallScreeningClient? = null
+    aiCallScreeningClient: AiCallScreeningClient? = null,
+    llmProviderStore: LlmProviderStore? = null
 ) {
     private val inspector = ScreenInspector(context.applicationContext)
     private val screenActions = ScreenActions(context.applicationContext, inspector, securityStore)
@@ -74,7 +76,8 @@ class ToolDispatcher(
         callNotesStore = callNotesStore,
         messageDraftStore = messageDraftStore,
         aiCallScreeningStore = aiCallScreeningStore,
-        aiCallScreeningClient = aiCallScreeningClient
+        aiCallScreeningClient = aiCallScreeningClient,
+        llmProviderStore = llmProviderStore
     )
 
     private val cancelled = AtomicBoolean(false)
@@ -241,6 +244,7 @@ class ToolDispatcher(
             userConfirmed = args.bool("user_confirmed", false)
         )
         "set_voice" -> directTools.setVoice(args.str("name"), onVoiceSwitchRequested)
+        "set_gemini_model" -> directTools.setGeminiModel(args.str("target", "fast"), args.str("model"))
         "save_memory" -> directTools.saveMemory(args.str("fact"), args.str("category", "general"))
         "forget_memory" -> directTools.forgetMemory(args.str("query"))
         "set_private_mode" -> directTools.setPrivateMode(args.bool("enabled", true))

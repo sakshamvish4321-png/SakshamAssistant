@@ -37,6 +37,7 @@ import com.cailin.assistant.call.ContactsHelper
 import com.cailin.assistant.call.FloatingDuringCallOverlayService
 import com.cailin.assistant.callscreening.CailinCallScreeningService
 import com.cailin.assistant.data.CailinConstants
+import com.cailin.assistant.data.CrashReporter
 import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.data.ThemePreset
 import com.cailin.assistant.live.GeminiLiveClient
@@ -46,6 +47,7 @@ import com.cailin.assistant.service.CailinAccessibilityService
 import com.cailin.assistant.service.CailinController
 import com.cailin.assistant.service.CailinForegroundService
 import com.cailin.assistant.service.CailinNotificationListener
+import com.cailin.assistant.system.ClipboardHelper
 import com.cailin.assistant.update.InPlaceApkInstaller
 import com.cailin.assistant.update.UpdateCheckWorker
 import com.cailin.assistant.ui.home.HomeScreen
@@ -70,7 +72,9 @@ class MainActivity : FragmentActivity() {
     private lateinit var controller: CailinController
 
     private var pendingExportPassphrase: String? = null
+    private var pendingRestorePassphrase: String? = null
     private var exportStatusState = mutableStateOf("")
+    private var lastCrashReportState = mutableStateOf("")
     private var isAppLockedState = mutableStateOf(false)
     private var lockErrorState = mutableStateOf("")
     private var backgroundTimestampMs = mutableLongStateOf(0L)
@@ -150,6 +154,19 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private val restoreLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val passphrase = pendingRestorePassphrase
+        pendingRestorePassphrase = null
+        if (uri == null) {
+            exportStatusState.value = "restore cancelled"
+            return@registerForActivityResult
+        }
+        val outcome = controller.importBackupFromUri(uri, passphrase)
+        exportStatusState.value = outcome.message
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = CailinController.get(this)
@@ -168,6 +185,7 @@ class MainActivity : FragmentActivity() {
         requestInitialPermissionsIfNeeded()
         hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)
         canRequestPackageInstallsState.value = InPlaceApkInstaller.canRequestPackageInstalls(this)
+        lastCrashReportState.value = CrashReporter.readLastCrash(this)
         handleShareIntent(intent)
         handleLockscreenAssistIntent(intent)
         handleUpdateNotificationIntent(intent)
@@ -185,6 +203,7 @@ class MainActivity : FragmentActivity() {
             val orbState by controller.orbState.collectAsState()
             val audioLevel by controller.audioLevel.collectAsState()
             val statusText by controller.statusText.collectAsState()
+            val liveCaption by controller.liveCaption.collectAsState()
             val batteryPromptShown by controller.preferences.batteryPromptShown.collectAsState()
 
             val personalization by controller.personalizationStore.settings.collectAsState()
@@ -238,6 +257,7 @@ class MainActivity : FragmentActivity() {
             val isLocked by isAppLockedState
             val lockError by lockErrorState
             val exportStatus by exportStatusState
+            val lastCrashReport by lastCrashReportState
             val sharedAttachments by sharedAttachmentsState
             val sharedText by sharedTextState
             val openWorkspaceShare by openWorkspaceFromShare
@@ -315,6 +335,7 @@ class MainActivity : FragmentActivity() {
                                     orbState = orbState,
                                     audioLevel = audioLevel,
                                     statusText = statusText,
+                                    liveCaption = liveCaption,
                                     showBatteryPrompt = needsBatteryPrompt,
                                     orbStyle = personalization.orbStyle,
                                     orbColorMode = personalization.orbColorMode,
@@ -425,7 +446,9 @@ class MainActivity : FragmentActivity() {
                                     },
                                     onSaveApiKey = { controller.saveApiKey(it) },
                                     onClearApiKey = { controller.clearApiKey() },
-                                    onTestApiKey = { key -> GeminiLiveClient.testConnection(key) },
+                                    onTestApiKey = { key ->
+                                        controller.testGeminiLiveModel(key, routerConfig.effectiveGeminiLiveModel())
+                                    },
                                     onSelectVoice = { controller.preferences.setVoice(it) },
                                     onPreviewVoice = { controller.previewVoice(it) },
                                     onToggleWakeWord = { enabled ->
@@ -551,6 +574,14 @@ class MainActivity : FragmentActivity() {
                                     onExportEncrypted = { pass ->
                                         pendingExportPassphrase = pass
                                         exportLauncher.launch("cailin-backup.cailin")
+                                    },
+                                    onRestorePlainJson = {
+                                        pendingRestorePassphrase = null
+                                        restoreLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onRestoreEncrypted = { pass ->
+                                        pendingRestorePassphrase = pass
+                                        restoreLauncher.launch(arrayOf("*/*"))
                                     },
                                     onDeleteData = { scope ->
                                         if (security.biometricLockEnabled &&
@@ -746,6 +777,22 @@ class MainActivity : FragmentActivity() {
                                     onTestUnlockScreen = {
                                         val res = controller.unlockHelper.attemptUnlock(null, allowPromptFallback = true)
                                         controller.showTransientError(res.message)
+                                    },
+                                    onSaveGeminiModels = { fast, reasoning, live ->
+                                        controller.llmProviderStore.setGeminiModels(fast, reasoning, live)
+                                    },
+                                    onFetchGeminiCatalog = { controller.fetchAvailableGeminiModels() },
+                                    onTestGeminiLiveModel = { modelId ->
+                                        controller.testGeminiLiveModel(controller.apiKeyStore.getKey(), modelId)
+                                    },
+                                    lastCrashReport = lastCrashReport,
+                                    onCopyCrashReport = { text ->
+                                        ClipboardHelper.writeText(this@MainActivity, text)
+                                        controller.showTransientError("crash log copied")
+                                    },
+                                    onClearCrashReport = {
+                                        CrashReporter.clearLastCrash(this@MainActivity)
+                                        lastCrashReportState.value = ""
                                     },
                                     onClearDiagnostics = { DiagnosticLogger.clear() }
                                 )

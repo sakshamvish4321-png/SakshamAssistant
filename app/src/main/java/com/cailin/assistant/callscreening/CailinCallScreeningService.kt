@@ -59,7 +59,8 @@ class CailinCallScreeningService : CallScreeningService() {
             controller.aiCallScreeningClient.sendPreCallSignal(
                 callerNumber = callerNumber,
                 userName = controller.preferences.getUserName(),
-                language = controller.preferences.getLanguage()
+                language = controller.preferences.getLanguage(),
+                liveModel = controller.llmProviderStore.current().effectiveGeminiLiveModel()
             )
         }
 

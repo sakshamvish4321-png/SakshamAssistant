@@ -11,6 +11,7 @@ import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
+import com.cailin.assistant.data.VoiceEnginePolicy
 import com.cailin.assistant.tools.PromptBuilder
 import com.cailin.assistant.tools.ToolDispatcher
 import com.cailin.assistant.ui.orb.OrbState
@@ -42,7 +43,10 @@ class LiveVoiceSession(
     private val onAudioLevel: (Float) -> Unit,
     private val onTransientError: (String) -> Unit,
     private val onTaskActiveChanged: (Boolean) -> Unit,
-    private val onEnded: () -> Unit
+    private val onEnded: () -> Unit,
+    private val liveModelProvider: () -> String = { CailinConstants.DEFAULT_GEMINI_LIVE_MODEL },
+    private val voicePolicyProvider: () -> VoiceEnginePolicy = { VoiceEnginePolicy.ONLINE_LIVE },
+    private val onLiveTranscript: (speaker: String, text: String) -> Unit = { _, _ -> }
 ) {
     private val appContext = context.applicationContext
     private val router = AudioSessionRouter(appContext)
@@ -194,10 +198,15 @@ class LiveVoiceSession(
             customCommands = personalizationStore.commands.value,
             privateMode = isPrivate
         )
+        val selectedModel = CailinConstants.normalizeGeminiLiveModel(liveModelProvider())
+        val silenceMs = if (voicePolicyProvider() == VoiceEnginePolicy.FAST_LIVE) 200 else 320
         val setupPayload = LiveProtocol.buildSetupPayload(
             voiceName = voiceName,
             systemInstruction = systemInstruction,
-            includeTools = true
+            includeTools = true,
+            includeOutputTranscription = true,
+            modelId = selectedModel,
+            silenceDurationMs = silenceMs
         )
         val liveClient = GeminiLiveClient { event ->
             handleEvent(event)
@@ -234,9 +243,14 @@ class LiveVoiceSession(
                 }
             }
 
-            is LiveEvent.InputTranscript,
+            is LiveEvent.InputTranscript -> {
+                lastActivityMs.set(System.currentTimeMillis())
+                onLiveTranscript("user", event.text)
+            }
+
             is LiveEvent.OutputTranscript -> {
                 lastActivityMs.set(System.currentTimeMillis())
+                onLiveTranscript("assistant", event.text)
             }
 
             is LiveEvent.Interrupted -> {

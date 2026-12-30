@@ -1,7 +1,9 @@
 package com.cailin.assistant.ui.workspace
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,11 +18,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.cailin.assistant.ai.GeminiCatalogResult
 import com.cailin.assistant.data.AiRoutingMode
+import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.KnowledgeDoc
 import com.cailin.assistant.data.LlmProviderType
 import com.cailin.assistant.data.LlmRouterConfig
@@ -32,6 +37,8 @@ import com.cailin.assistant.ui.settings.MinimalInputField
 import com.cailin.assistant.ui.settings.SectionLabel
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.waterGlassPill
+import kotlinx.coroutines.launch
 
 @Composable
 fun WorkspaceMemoryTab(
@@ -144,6 +151,8 @@ fun WorkspaceModelsTab(
     onSelectRoutingMode: (AiRoutingMode) -> Unit,
     onSelectVoicePolicy: (VoiceEnginePolicy) -> Unit,
     onSelectProvider: (LlmProviderType) -> Unit,
+    onSaveGeminiModels: (fast: String, reasoning: String, live: String) -> Unit = { _, _, _ -> },
+    onFetchGeminiCatalog: suspend () -> GeminiCatalogResult = { GeminiCatalogResult(false) },
     onSaveOpenAi: (String?, String?) -> Unit,
     onSaveAnthropic: (String?, String?) -> Unit,
     onSaveCustomEndpoint: (String?, String?, String?) -> Unit,
@@ -151,6 +160,19 @@ fun WorkspaceModelsTab(
 ) {
     val palette = LocalCailinPalette.current
     val hairline = with(LocalDensity.current) { 1.toDp() }
+    val scope = rememberCoroutineScope()
+
+    var geminiLiveInput by remember(config.geminiLiveModel) { mutableStateOf(config.geminiLiveModel) }
+    var geminiFastInput by remember(config.geminiFastModel) { mutableStateOf(config.geminiFastModel) }
+    var geminiReasoningInput by remember(config.geminiReasoningModel) { mutableStateOf(config.geminiReasoningModel) }
+    var geminiLivePresets by remember { mutableStateOf(CailinConstants.GEMINI_LIVE_MODEL_PRESETS) }
+    var geminiTextPresets by remember {
+        mutableStateOf(
+            (CailinConstants.GEMINI_FAST_MODEL_PRESETS + CailinConstants.GEMINI_REASONING_MODEL_PRESETS).distinct()
+        )
+    }
+    var geminiStatus by remember { mutableStateOf("") }
+    var fetchingGemini by remember { mutableStateOf(false) }
 
     var openAiKeyInput by remember { mutableStateOf("") }
     var openAiModelInput by remember(config.openaiModel) { mutableStateOf(config.openaiModel) }
@@ -185,6 +207,122 @@ fun WorkspaceModelsTab(
             selected = config.voiceEnginePolicy.label,
             onSelect = { lbl -> onSelectVoicePolicy(VoiceEnginePolicy.entries.first { it.label == lbl }) }
         )
+        Hairline(hairline)
+
+        SectionLabel("gemini models (live + chat + reasoning)")
+        Text("live voice model", style = CailinTextStyles.statusMono, color = palette.secondary)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            geminiLivePresets.forEach { preset ->
+                val active = CailinConstants.normalizeGeminiLiveModel(geminiLiveInput).equals(preset, ignoreCase = true)
+                Box(
+                    modifier = Modifier
+                        .waterGlassPill(highlight = active)
+                        .clickable {
+                            geminiLiveInput = preset
+                            onSaveGeminiModels(geminiFastInput, geminiReasoningInput, preset)
+                            geminiStatus = "live model -> ${preset.removePrefix("models/")}"
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = preset.removePrefix("models/"),
+                        style = CailinTextStyles.statusMono,
+                        color = if (active) palette.accent else palette.foreground
+                    )
+                }
+            }
+        }
+        MinimalInputField(
+            value = geminiLiveInput,
+            onValueChange = { geminiLiveInput = it },
+            placeholder = "models/gemini-3.1-flash-live-preview"
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text("fast chat model", style = CailinTextStyles.statusMono, color = palette.secondary)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            geminiTextPresets.forEach { preset ->
+                val active = geminiFastInput.removePrefix("models/").equals(preset, ignoreCase = true)
+                Box(
+                    modifier = Modifier
+                        .waterGlassPill(highlight = active)
+                        .clickable {
+                            geminiFastInput = preset
+                            onSaveGeminiModels(preset, geminiReasoningInput, geminiLiveInput)
+                            geminiStatus = "fast model -> $preset"
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = preset,
+                        style = CailinTextStyles.statusMono,
+                        color = if (active) palette.accent else palette.foreground
+                    )
+                }
+            }
+        }
+        MinimalInputField(
+            value = geminiFastInput,
+            onValueChange = { geminiFastInput = it },
+            placeholder = "gemini-2.5-flash"
+        )
+        MinimalInputField(
+            value = geminiReasoningInput,
+            onValueChange = { geminiReasoningInput = it },
+            placeholder = "gemini reasoning model (e.g. gemini-2.5-pro)"
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (fetchingGemini) "fetching..." else "fetch api models",
+                style = CailinTextStyles.actionMono,
+                color = palette.foreground,
+                modifier = Modifier.clickable(enabled = !fetchingGemini) {
+                    fetchingGemini = true
+                    scope.launch {
+                        val res = onFetchGeminiCatalog()
+                        if (res.liveModels.isNotEmpty()) geminiLivePresets = res.liveModels
+                        if (res.textModels.isNotEmpty()) geminiTextPresets = res.textModels
+                        geminiStatus = if (res.ok) {
+                            "loaded ${res.liveModels.size} live, ${res.textModels.size} text"
+                        } else {
+                            res.error
+                        }
+                        fetchingGemini = false
+                    }
+                }
+            )
+            Text(
+                text = "save gemini models",
+                style = CailinTextStyles.actionMono,
+                color = palette.accent,
+                modifier = Modifier.clickable {
+                    onSaveGeminiModels(geminiFastInput, geminiReasoningInput, geminiLiveInput)
+                    geminiStatus = "saved gemini models"
+                }
+            )
+        }
+        if (geminiStatus.isNotBlank()) {
+            Text(
+                text = geminiStatus,
+                style = CailinTextStyles.statusMono,
+                color = palette.secondary,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
         Hairline(hairline)
 
         SectionLabel("multi-llm & github credentials (encrypted)")

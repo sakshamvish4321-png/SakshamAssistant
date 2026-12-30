@@ -3,10 +3,13 @@ package com.cailin.assistant.service
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import com.cailin.assistant.agent.AutonomousAgentEngine
 import com.cailin.assistant.agent.WorkflowAndSchedulerStore
 import com.cailin.assistant.ai.ChatTurnInput
+import com.cailin.assistant.ai.GeminiCatalogResult
+import com.cailin.assistant.ai.GeminiModelCatalog
 import com.cailin.assistant.ai.LlmReply
 import com.cailin.assistant.ai.MediaAttachmentPayload
 import com.cailin.assistant.ai.MultiLlmRouter
@@ -33,10 +36,12 @@ import com.cailin.assistant.callscreening.CallScreeningRules
 import com.cailin.assistant.callscreening.EqualAiCallSession
 import com.cailin.assistant.callscreening.RootCallHelper
 import com.cailin.assistant.data.ApiKeyStore
+import com.cailin.assistant.data.BackupImportOutcome
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.ChatHistoryStore
 import com.cailin.assistant.data.CommandActionType
+import com.cailin.assistant.data.CrashReporter
 import com.cailin.assistant.data.CustomCommand
 import com.cailin.assistant.data.DataBackupManager
 import com.cailin.assistant.data.DataMigrationManager
@@ -54,6 +59,7 @@ import com.cailin.assistant.update.OtaUpdateCoordinator
 import com.cailin.assistant.wake.WakeEngineStatus
 import com.cailin.assistant.dev.DeveloperIntelligence
 import com.cailin.assistant.engine.NetworkMonitor
+import com.cailin.assistant.live.GeminiLiveClient
 import com.cailin.assistant.live.LiveVoiceSession
 import com.cailin.assistant.multimodal.MultimodalProcessor
 import com.cailin.assistant.system.ReminderStore
@@ -141,7 +147,8 @@ class CailinController private constructor(context: Context) {
         memoryStore = memoryStore,
         securityStore = securityStore,
         voicePrintStore = voicePrintStore,
-        apiKeyStore = apiKeyStore
+        apiKeyStore = apiKeyStore,
+        llmProviderStore = llmProviderStore
     )
     val voiceMatcher = VoiceMatcher(voicePrintStore)
     val unlockHelper = DeviceUnlockHelper(appContext, voicePrintStore)
@@ -169,7 +176,8 @@ class CailinController private constructor(context: Context) {
         callNotesStore = callNotesStore,
         messageDraftStore = messageDraftStore,
         aiCallScreeningStore = aiCallScreeningStore,
-        aiCallScreeningClient = aiCallScreeningClient
+        aiCallScreeningClient = aiCallScreeningClient,
+        llmProviderStore = llmProviderStore
     )
 
     val duringCallTaskEngine: DuringCallTaskEngine = DuringCallTaskEngine(scope) { req, onProgress ->
@@ -186,6 +194,9 @@ class CailinController private constructor(context: Context) {
     private val _statusText = MutableStateFlow("standby")
     val statusText: StateFlow<String> = _statusText.asStateFlow()
 
+    private val _liveCaption = MutableStateFlow("")
+    val liveCaption: StateFlow<String> = _liveCaption.asStateFlow()
+
     private val _taskActive = MutableStateFlow(false)
     val taskActive: StateFlow<Boolean> = _taskActive.asStateFlow()
 
@@ -196,7 +207,9 @@ class CailinController private constructor(context: Context) {
     private var equalAiTimerJob: Job? = null
     private var equalAiArmedCallId: String = ""
     private var transientErrorActive = false
+    @Volatile
     private var liveSessionActive = false
+    private val liveSessionTransitionPending = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val equalAiCallSession = EqualAiCallSession(
         context = appContext,
@@ -236,6 +249,7 @@ class CailinController private constructor(context: Context) {
         get() = wakeWordEngine.status
 
     init {
+        CrashReporter.install(appContext)
         agentEngine = AutonomousAgentEngine(scope, multiLlmRouter, toolDispatcher)
         liveSession = LiveVoiceSession(
             context = appContext,
@@ -266,9 +280,22 @@ class CailinController private constructor(context: Context) {
                     liveSessionActive = false
                 }
                 accessibilityStateManager.setAiProcessingActive(false)
+                _liveCaption.value = ""
                 _orbState.value = OrbState.STANDBY
                 refreshStatusText()
                 ensureWakeWordState()
+            },
+            liveModelProvider = { llmProviderStore.current().effectiveGeminiLiveModel() },
+            voicePolicyProvider = { llmProviderStore.current().voiceEnginePolicy },
+            onLiveTranscript = { speaker, text ->
+                val clean = text.trim()
+                if (clean.isNotEmpty()) {
+                    val prefix = if (speaker == "user") "you: " else "cailin: "
+                    _liveCaption.value = "$prefix${clean.take(140)}"
+                    if (!securityStore.current().privateMode) {
+                        chatHistoryStore.append(speaker, clean, source = "voice")
+                    }
+                }
             }
         )
         callStateManager.addCallStateListener { snap ->
@@ -443,14 +470,25 @@ class CailinController private constructor(context: Context) {
             return
         }
 
-        voicePreviewPlayer.stop()
-        synchronized(micTransitionLock) {
-            if (liveSessionActive) return
-            // Release wake word mic synchronously BEFORE live session opens AudioRecord.
-            wakeWordEngine.stop()
-            liveSessionActive = true
+        if (liveSessionActive || !liveSessionTransitionPending.compareAndSet(false, true)) {
+            return
         }
-        liveSession.start(key, initialPrompt)
+        _orbState.value = OrbState.THINKING
+        refreshStatusText()
+        scope.launch(Dispatchers.IO) {
+            try {
+                voicePreviewPlayer.stop()
+                synchronized(micTransitionLock) {
+                    if (liveSessionActive) return@launch
+                    // Release wake word mic synchronously off the UI thread BEFORE live session opens AudioRecord.
+                    wakeWordEngine.stop()
+                    liveSessionActive = true
+                }
+                liveSession.start(key, initialPrompt)
+            } finally {
+                liveSessionTransitionPending.set(false)
+            }
+        }
     }
 
     suspend fun sendWorkspaceMessage(
@@ -578,15 +616,17 @@ class CailinController private constructor(context: Context) {
         agentEngine.cancel()
         duringCallTaskEngine.cancelAllActive()
         voicePreviewPlayer.stop()
-        liveSession.requestStop()
-        synchronized(micTransitionLock) {
-            liveSessionActive = false
-        }
         accessibilityStateManager.markAiProcessingStopped()
         _orbState.value = OrbState.STANDBY
         _taskActive.value = false
         refreshStatusText()
-        ensureWakeWordState()
+        scope.launch(Dispatchers.IO) {
+            liveSession.requestStop()
+            synchronized(micTransitionLock) {
+                liveSessionActive = false
+            }
+            ensureWakeWordState()
+        }
     }
 
     /**
@@ -595,8 +635,10 @@ class CailinController private constructor(context: Context) {
     fun pauseVoiceListening(paused: Boolean = true) {
         accessibilityStateManager.setVoiceListeningPaused(paused)
         if (paused) {
-            synchronized(micTransitionLock) { wakeWordEngine.stop() }
-            if (liveSessionActive) liveSession.requestStop()
+            scope.launch(Dispatchers.IO) {
+                synchronized(micTransitionLock) { wakeWordEngine.stop() }
+                if (liveSessionActive) liveSession.requestStop()
+            }
         } else {
             ensureWakeWordState()
         }
@@ -785,7 +827,8 @@ class CailinController private constructor(context: Context) {
                 callerNumber = callerNumber,
                 callerName = resolvedName,
                 isKnownContact = isKnownContact,
-                settings = cfg
+                settings = cfg,
+                modelId = llmProviderStore.current().effectiveGeminiLiveModel()
             )
             if (!started) {
                 ensureWakeWordState()
@@ -982,7 +1025,7 @@ class CailinController private constructor(context: Context) {
     }
 
     fun toggleSessionOnOrbTap() {
-        if (liveSessionActive) {
+        if (liveSessionActive || liveSessionTransitionPending.get()) {
             stopActiveSessionAndTasks()
         } else {
             startLiveSession()
@@ -1001,9 +1044,28 @@ class CailinController private constructor(context: Context) {
             showTransientError("add your api key in settings")
             return
         }
-        voicePreviewPlayer.preview(key, voiceName) { err ->
+        voicePreviewPlayer.preview(
+            apiKey = key,
+            voiceName = voiceName,
+            modelId = llmProviderStore.current().effectiveGeminiLiveModel()
+        ) { err ->
             showTransientError(err)
         }
+    }
+
+    suspend fun fetchAvailableGeminiModels(): GeminiCatalogResult =
+        GeminiModelCatalog.fetchModels(apiKeyStore.getKey())
+
+    suspend fun testGeminiLiveModel(apiKey: String, modelId: String): Pair<Boolean, String> =
+        GeminiLiveClient.testConnectionDetailed(apiKey, modelId)
+
+    fun importBackupFromUri(uri: Uri, passphrase: String?): BackupImportOutcome {
+        val outcome = dataBackupManager.importFromUri(uri, passphrase)
+        if (outcome.ok) {
+            restartWakeWordEngine()
+            refreshStatusText()
+        }
+        return outcome
     }
 
     fun saveApiKey(raw: String) {
@@ -1028,8 +1090,10 @@ class CailinController private constructor(context: Context) {
     }
 
     fun shutdownWakeWord() {
-        synchronized(micTransitionLock) {
-            wakeWordEngine.stop()
+        scope.launch(Dispatchers.IO) {
+            synchronized(micTransitionLock) {
+                wakeWordEngine.stop()
+            }
         }
     }
 

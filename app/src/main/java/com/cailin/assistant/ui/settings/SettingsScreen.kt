@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.cailin.assistant.ai.GeminiCatalogResult
 import com.cailin.assistant.call.ActiveCallSnapshot
 import com.cailin.assistant.call.CallControlMode
 import com.cailin.assistant.call.DuringCallVoicePolicy
@@ -77,6 +78,7 @@ import com.cailin.assistant.wake.WakeEngineStatus
 private enum class SettingsPage {
     MAIN,
     API_KEY,
+    GEMINI_MODELS,
     VOICE,
     VOICE_MATCH,
     ACCESSIBILITY,
@@ -108,7 +110,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
-    onTestApiKey: suspend (String) -> Boolean,
+    onTestApiKey: suspend (String) -> Pair<Boolean, String>,
     onSelectVoice: (String) -> Unit,
     onPreviewVoice: (String) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
@@ -162,6 +164,8 @@ fun SettingsScreen(
     onClearAllMemories: () -> Unit = {},
     onExportPlainJson: () -> Unit = {},
     onExportEncrypted: (String) -> Unit = {},
+    onRestorePlainJson: () -> Unit = {},
+    onRestoreEncrypted: (String) -> Unit = {},
     onDeleteData: (DeletionScope) -> Unit = {},
     startInControlCenter: Boolean = false,
     startInUpdateCenter: Boolean = false,
@@ -262,6 +266,12 @@ fun SettingsScreen(
     onTestWakeScreen: () -> Unit = {},
     onTestUnlockScreen: () -> Unit = {},
     onClearDiagnostics: () -> Unit = {},
+    onSaveGeminiModels: (fast: String, reasoning: String, live: String) -> Unit = { _, _, _ -> },
+    onFetchGeminiCatalog: suspend () -> GeminiCatalogResult = { GeminiCatalogResult(false) },
+    onTestGeminiLiveModel: suspend (String) -> Pair<Boolean, String> = { false to "unavailable" },
+    lastCrashReport: String = "",
+    onCopyCrashReport: (String) -> Unit = {},
+    onClearCrashReport: () -> Unit = {},
     onSetUpdateCheckIntervalHours: (Int) -> Unit = {},
     onSaveUpdateGithubRepo: (String) -> Unit = {},
     onSaveUpdateGithubToken: (String) -> Unit = {},
@@ -361,6 +371,12 @@ fun SettingsScreen(
                                 value = maskedApiKey,
                                 hairline = hairline,
                                 onClick = { onRequestApiKeyAccess { page = SettingsPage.API_KEY } }
+                            )
+                            SettingsRow(
+                                label = "Gemini Models",
+                                value = routerConfig.effectiveGeminiLiveModel().removePrefix("models/"),
+                                hairline = hairline,
+                                onClick = { page = SettingsPage.GEMINI_MODELS }
                             )
                             SettingsRow(
                                 label = "Voice",
@@ -497,6 +513,8 @@ fun SettingsScreen(
                 SettingsPage.API_KEY -> {
                     ApiKeyView(
                         initialKey = currentApiKey,
+                        activeLiveModel = routerConfig.effectiveGeminiLiveModel(),
+                        onOpenModels = { page = SettingsPage.GEMINI_MODELS },
                         onSave = { key ->
                             onSaveApiKey(key)
                             page = SettingsPage.MAIN
@@ -506,6 +524,17 @@ fun SettingsScreen(
                         },
                         onCancel = { page = SettingsPage.MAIN },
                         onTest = onTestApiKey
+                    )
+                }
+
+                SettingsPage.GEMINI_MODELS -> {
+                    GeminiModelsScreen(
+                        config = routerConfig,
+                        hasApiKey = currentApiKey.isNotBlank(),
+                        onSaveModels = onSaveGeminiModels,
+                        onFetchCatalog = onFetchGeminiCatalog,
+                        onTestLiveModel = onTestGeminiLiveModel,
+                        onBack = { page = SettingsPage.MAIN }
                     )
                 }
 
@@ -590,6 +619,8 @@ fun SettingsScreen(
                         onOpenMemories = { page = SettingsPage.MEMORIES },
                         onExportPlainJson = onExportPlainJson,
                         onExportEncrypted = onExportEncrypted,
+                        onRestorePlainJson = onRestorePlainJson,
+                        onRestoreEncrypted = onRestoreEncrypted,
                         onDeleteData = onDeleteData,
                         onBack = { page = SettingsPage.MAIN }
                     )
@@ -686,6 +717,10 @@ fun SettingsScreen(
                         onToggleLockscreenQuickAssist = onToggleLockscreenQuickAssist,
                         onTestWakeScreen = onTestWakeScreen,
                         onTestUnlockScreen = onTestUnlockScreen,
+                        onOpenGeminiModels = { page = SettingsPage.GEMINI_MODELS },
+                        lastCrashReport = lastCrashReport,
+                        onCopyCrashReport = onCopyCrashReport,
+                        onClearCrashReport = onClearCrashReport,
                         onClearDiagnostics = onClearDiagnostics,
                         onBack = { page = SettingsPage.MAIN }
                     )

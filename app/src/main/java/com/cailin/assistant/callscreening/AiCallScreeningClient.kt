@@ -78,7 +78,8 @@ class AiCallScreeningClient(
     fun sendPreCallSignal(
         callerNumber: String,
         userName: String,
-        language: String
+        language: String,
+        liveModel: String = ""
     ) {
         val cfg = store.currentSettings()
         val callId = "scr_${UUID.randomUUID().toString().take(10)}"
@@ -124,6 +125,9 @@ class AiCallScreeningClient(
                 addProperty("auto_mute_promo", cfg.autoMutePromo)
                 addProperty("allow_address_with_permission", cfg.allowAddressOnlyWithPermission)
                 addProperty("custom_instructions", cfg.customInstructions)
+                if (liveModel.isNotBlank()) {
+                    addProperty("gemini_live_model", liveModel)
+                }
             }
             val req = Request.Builder()
                 .url("${cfg.backendBaseUrl}/api/v1/call-signal")

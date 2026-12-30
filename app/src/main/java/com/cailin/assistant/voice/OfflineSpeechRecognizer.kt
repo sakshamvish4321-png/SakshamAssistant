@@ -51,9 +51,56 @@ class OfflineSpeechRecognizer(
     private val voskLock = Any()
 
     private var androidRecognizer: SpeechRecognizer? = null
-    private var voskRecord: AudioRecord? = null
-    private var voskRecognizer: Recognizer? = null
+    private var voskSession: VoskDictationSession? = null
     private var voskThread: Thread? = null
+
+    private class VoskDictationSession(
+        val record: AudioRecord,
+        private val recognizer: Recognizer
+    ) {
+        private val recLock = Any()
+        private val recClosed = AtomicBoolean(false)
+        private val recordReleased = AtomicBoolean(false)
+
+        fun acceptWaveForm(buf: ByteArray, read: Int): Boolean = synchronized(recLock) {
+            if (recClosed.get()) return false
+            runCatching { recognizer.acceptWaveForm(buf, read) }.getOrDefault(false)
+        }
+
+        fun readTextField(field: String, resultType: String): String = synchronized(recLock) {
+            if (recClosed.get()) return ""
+            val json = runCatching {
+                when (resultType) {
+                    "result" -> recognizer.result
+                    "final" -> recognizer.finalResult
+                    else -> recognizer.partialResult
+                }
+            }.getOrDefault("")
+            if (json.isBlank()) return ""
+            runCatching {
+                JsonParser.parseString(json).asJsonObject
+                    .get(field)?.asString
+                    ?.trim()
+                    .orEmpty()
+            }.getOrDefault("")
+        }
+
+        fun stopRecordingOnly() {
+            runCatching { record.stop() }
+        }
+
+        fun releaseOnce() {
+            if (recordReleased.compareAndSet(false, true)) {
+                runCatching { record.stop() }
+                runCatching { record.release() }
+            }
+            synchronized(recLock) {
+                if (recClosed.compareAndSet(false, true)) {
+                    runCatching { recognizer.close() }
+                }
+            }
+        }
+    }
 
     private val _diagnostics = MutableStateFlow(SttOfflineDiagnostics())
     val diagnostics: StateFlow<SttOfflineDiagnostics> = _diagnostics.asStateFlow()
@@ -286,8 +333,8 @@ class OfflineSpeechRecognizer(
                 return
             }
 
-            voskRecognizer = rec
-            voskRecord = record
+            val session = VoskDictationSession(record, rec)
+            voskSession = session
 
             voskThread = Thread({
                 Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -296,59 +343,67 @@ class OfflineSpeechRecognizer(
                 var lastSpeechMs = System.currentTimeMillis()
                 val startMs = lastSpeechMs
 
-                while (listening.get()) {
-                    val read = record.read(buf, 0, buf.size)
-                    if (read <= 0) {
-                        if (read < 0) break
-                        continue
-                    }
-
-                    val rms = computeRms(buf, read)
-                    onAudioLevel((rms * 4.2f).coerceIn(0f, 1f))
-                    val now = System.currentTimeMillis()
-                    if (rms > 0.045f) {
-                        heardSpeech = true
-                        lastSpeechMs = now
-                    }
-
-                    val isFinal = runCatching { rec.acceptWaveForm(buf, read) }.getOrDefault(false)
-                    if (isFinal) {
-                        val txt = extractText(runCatching { rec.result }.getOrDefault(""), "text")
-                        if (txt.isNotEmpty()) {
-                            listening.set(false)
-                            onAudioLevel(0f)
-                            onTranscript(txt)
-                            return@Thread
+                try {
+                    while (listening.get()) {
+                        val read = session.record.read(buf, 0, buf.size)
+                        if (read <= 0) {
+                            if (read < 0) break
+                            continue
                         }
-                    } else {
-                        val partial = extractText(runCatching { rec.partialResult }.getOrDefault(""), "partial")
-                        if (partial.isNotEmpty()) {
+
+                        val rms = computeRms(buf, read)
+                        onAudioLevel((rms * 4.2f).coerceIn(0f, 1f))
+                        val now = System.currentTimeMillis()
+                        if (rms > 0.045f) {
                             heardSpeech = true
                             lastSpeechMs = now
-                            onPartialTranscript(partial)
                         }
-                    }
 
-                    // VAD end-of-speech after user finishes speaking
-                    if (heardSpeech && now - lastSpeechMs > 1050L) {
-                        val finalTxt = extractText(runCatching { rec.finalResult }.getOrDefault(""), "text")
-                        listening.set(false)
-                        onAudioLevel(0f)
-                        if (finalTxt.isNotEmpty()) {
-                            onTranscript(finalTxt)
+                        val isFinal = session.acceptWaveForm(buf, read)
+                        if (isFinal) {
+                            val txt = session.readTextField("text", "result")
+                            if (txt.isNotEmpty()) {
+                                listening.set(false)
+                                onAudioLevel(0f)
+                                onTranscript(txt)
+                                return@Thread
+                            }
                         } else {
-                            onTimeoutOrSilence()
+                            val partial = session.readTextField("partial", "partial")
+                            if (partial.isNotEmpty()) {
+                                heardSpeech = true
+                                lastSpeechMs = now
+                                onPartialTranscript(partial)
+                            }
                         }
-                        return@Thread
-                    }
 
-                    // Total silence timeout
-                    if (!heardSpeech && now - startMs > 8500L) {
-                        listening.set(false)
-                        onAudioLevel(0f)
-                        onTimeoutOrSilence()
-                        return@Thread
+                        // VAD end-of-speech after user finishes speaking
+                        if (heardSpeech && now - lastSpeechMs > 1050L) {
+                            val finalTxt = session.readTextField("text", "final")
+                            listening.set(false)
+                            onAudioLevel(0f)
+                            if (finalTxt.isNotEmpty()) {
+                                onTranscript(finalTxt)
+                            } else {
+                                onTimeoutOrSilence()
+                            }
+                            return@Thread
+                        }
+
+                        // Total silence timeout
+                        if (!heardSpeech && now - startMs > 8500L) {
+                            listening.set(false)
+                            onAudioLevel(0f)
+                            onTimeoutOrSilence()
+                            return@Thread
+                        }
                     }
+                } finally {
+                    synchronized(voskLock) {
+                        if (voskSession === session) voskSession = null
+                        if (voskThread === Thread.currentThread()) voskThread = null
+                    }
+                    session.releaseOnce()
                 }
             }, "CailinVoskStt").also { it.start() }
         }
@@ -356,32 +411,18 @@ class OfflineSpeechRecognizer(
 
     private fun stopVoskInternal() {
         val t: Thread?
-        val rec: Recognizer?
-        val record: AudioRecord?
+        val session: VoskDictationSession?
         synchronized(voskLock) {
             t = voskThread
             voskThread = null
-            rec = voskRecognizer
-            voskRecognizer = null
-            record = voskRecord
-            voskRecord = null
-            runCatching { record?.stop() }
+            session = voskSession
+            voskSession = null
+            session?.stopRecordingOnly()
         }
         if (t != null && t !== Thread.currentThread()) {
-            runCatching { t.join(600) }
+            runCatching { t.join(1_500) }
         }
-        runCatching { record?.release() }
-        runCatching { rec?.close() }
-    }
-
-    private fun extractText(json: String, field: String): String {
-        if (json.isBlank()) return ""
-        return runCatching {
-            JsonParser.parseString(json).asJsonObject
-                .get(field)?.asString
-                ?.trim()
-                .orEmpty()
-        }.getOrDefault("")
+        session?.releaseOnce()
     }
 
     private fun computeRms(bytes: ByteArray, length: Int): Float {

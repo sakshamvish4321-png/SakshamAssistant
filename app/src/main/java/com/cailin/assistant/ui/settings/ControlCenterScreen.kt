@@ -88,6 +88,10 @@ fun ControlCenterScreen(
     onToggleLockscreenQuickAssist: (Boolean) -> Unit = {},
     onTestWakeScreen: () -> Unit = {},
     onTestUnlockScreen: () -> Unit = {},
+    onOpenGeminiModels: () -> Unit = {},
+    lastCrashReport: String = "",
+    onCopyCrashReport: (String) -> Unit = {},
+    onClearCrashReport: () -> Unit = {},
     onClearDiagnostics: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -146,7 +150,8 @@ fun ControlCenterScreen(
             StatusMetricRow("accessibility", controlState.accessibilityStatus.label, if (controlState.accessibilityStatus == AccessibilityServiceStatus.CONNECTED) palette.foreground else palette.accent)
             StatusMetricRow("automation", controlState.automationStatusLabel(), if (controlState.canAutomate()) palette.foreground else palette.secondary)
             StatusMetricRow("network", if (isOnline) "online" else "offline", palette.foreground)
-            StatusMetricRow("ai model", "${routerConfig.preferredProvider.label} · $activeModelLabel", palette.foreground)
+            StatusMetricRow("live voice model", routerConfig.effectiveGeminiLiveModel().removePrefix("models/"), palette.accent)
+            StatusMetricRow("chat ai model", "${routerConfig.preferredProvider.label} · $activeModelLabel", palette.foreground)
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -271,10 +276,31 @@ fun ControlCenterScreen(
             selected = sakuraPerfMode,
             onSelect = onSelectSakuraPerf
         )
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
+        Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("gemini models", style = CailinTextStyles.actionMono, color = palette.glowCyan, modifier = Modifier.clickable { onOpenGeminiModels() })
             Text("orb & theme personalization", style = CailinTextStyles.actionMono, color = palette.accent, modifier = Modifier.clickable { onOpenPersonalization() })
         }
         Hairline(hairline)
+
+        if (lastCrashReport.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("last crash log", style = CailinTextStyles.statusMono, color = palette.sakuraPink)
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text("copy", style = CailinTextStyles.actionMono, color = palette.accent, modifier = Modifier.clickable { onCopyCrashReport(lastCrashReport) })
+                    Text("clear", style = CailinTextStyles.actionMono, color = palette.secondary, modifier = Modifier.clickable { onClearCrashReport() })
+                }
+            }
+            Text(
+                text = lastCrashReport.take(900),
+                style = CailinTextStyles.statusMono,
+                color = palette.secondary,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            Hairline(hairline)
+        }
 
         // Diagnostics Log
         Row(

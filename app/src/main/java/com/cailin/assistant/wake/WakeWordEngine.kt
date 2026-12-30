@@ -218,9 +218,7 @@ class WakeWordEngine(
     private val stateLock = Any()
     private val lastTriggerMs = AtomicLong(0L)
 
-    private var audioRecord: AudioRecord? = null
-    private var noiseSuppressor: NoiseSuppressor? = null
-    private var recognizer: Recognizer? = null
+    private var activeSession: VoskSession? = null
     private var worker: Thread? = null
 
     private val _status = MutableStateFlow(WakeEngineStatus())
@@ -231,8 +229,76 @@ class WakeWordEngine(
     private var ringWritePos = 0
     private var ringFilled = 0
 
+    /**
+     * Thread-safe single-owner guard for native Vosk Recognizer & AudioRecord.
+     * Prevents Scudo double-free / use-after-free aborts when stop() and worker finally race.
+     */
+    private class VoskSession(
+        @Volatile var record: AudioRecord,
+        private val recognizer: Recognizer,
+        @Volatile var noiseSuppressor: NoiseSuppressor?
+    ) {
+        private val recLock = Any()
+        private val recClosed = AtomicBoolean(false)
+        private val recordReleased = AtomicBoolean(false)
+
+        fun acceptWaveForm(buffer: ByteArray, length: Int): Boolean = synchronized(recLock) {
+            if (recClosed.get()) return false
+            runCatching { recognizer.acceptWaveForm(buffer, length) }.getOrDefault(false)
+        }
+
+        fun readResultJson(isFinal: Boolean): String = synchronized(recLock) {
+            if (recClosed.get()) return ""
+            runCatching { if (isFinal) recognizer.result else recognizer.partialResult }.getOrDefault("")
+        }
+
+        fun swapRecord(newRecord: AudioRecord, newNs: NoiseSuppressor?) {
+            val oldRecord: AudioRecord
+            val oldNs: NoiseSuppressor?
+            synchronized(recLock) {
+                if (recClosed.get()) {
+                    runCatching { newNs?.release() }
+                    runCatching { newRecord.stop() }
+                    runCatching { newRecord.release() }
+                    return
+                }
+                oldRecord = record
+                oldNs = noiseSuppressor
+                record = newRecord
+                noiseSuppressor = newNs
+            }
+            runCatching { oldRecord.stop() }
+            runCatching { oldNs?.release() }
+            runCatching { oldRecord.release() }
+        }
+
+        fun stopRecordingOnly() {
+            runCatching { record.stop() }
+        }
+
+        fun releaseOnce() {
+            if (recordReleased.compareAndSet(false, true)) {
+                val recRef = record
+                val nsRef = noiseSuppressor
+                noiseSuppressor = null
+                runCatching { recRef.stop() }
+                runCatching { nsRef?.release() }
+                runCatching { recRef.release() }
+            }
+            synchronized(recLock) {
+                if (recClosed.compareAndSet(false, true)) {
+                    runCatching { recognizer.close() }
+                }
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
+        if (isRunning()) return true
+        if (synchronized(stateLock) { activeSession != null || worker?.isAlive == true }) {
+            stop()
+        }
         synchronized(stateLock) {
             if (running.get() && worker?.isAlive == true) return true
             if (running.get() && worker?.isAlive != true) {
@@ -288,11 +354,11 @@ class WakeWordEngine(
                 return false
             }
 
-            enableNoiseSuppressor(record.audioSessionId)
+            val ns = createNoiseSuppressor(record.audioSessionId)
+            val session = VoskSession(record, rec, ns)
             resetRingBuffer()
             stopRequested.set(false)
-            recognizer = rec
-            audioRecord = record
+            activeSession = session
             running.set(true)
             _status.value = _status.value.copy(
                 running = true,
@@ -308,7 +374,6 @@ class WakeWordEngine(
                 val buffer = ByteArray(chunkBytes)
                 var consecutiveErrors = 0
                 var consecutiveZeroChunks = 0
-                var activeRecord: AudioRecord = record
                 var lastPartialCandidate = ""
                 var partialHits = 0
                 var wakeTriggered = false
@@ -316,7 +381,7 @@ class WakeWordEngine(
 
                 try {
                     while (running.get() && !stopRequested.get()) {
-                        val read = activeRecord.read(buffer, 0, buffer.size)
+                        val read = session.record.read(buffer, 0, buffer.size)
                         if (read <= 0) {
                             if (read < 0 && running.get() && !stopRequested.get()) {
                                 consecutiveErrors++
@@ -329,12 +394,7 @@ class WakeWordEngine(
                                 preferMicSource = !preferMicSource
                                 val reopened = openMicWithFallback(minBuf, preferMicSource)
                                 if (reopened != null) {
-                                    val prev = activeRecord
-                                    runCatching { prev.stop() }
-                                    runCatching { prev.release() }
-                                    activeRecord = reopened
-                                    synchronized(stateLock) { audioRecord = reopened }
-                                    enableNoiseSuppressor(reopened.audioSessionId)
+                                    session.swapRecord(reopened, createNoiseSuppressor(reopened.audioSessionId))
                                     consecutiveErrors = 0
                                 }
                             }
@@ -349,12 +409,7 @@ class WakeWordEngine(
                                 preferMicSource = !preferMicSource
                                 val reopened = openMicWithFallback(minBuf, preferMicSource)
                                 if (reopened != null) {
-                                    val prev = activeRecord
-                                    runCatching { prev.stop() }
-                                    runCatching { prev.release() }
-                                    activeRecord = reopened
-                                    synchronized(stateLock) { audioRecord = reopened }
-                                    enableNoiseSuppressor(reopened.audioSessionId)
+                                    session.swapRecord(reopened, createNoiseSuppressor(reopened.audioSessionId))
                                     DiagnosticLogger.log("Wake", "Switched mic source after silent stream")
                                 }
                             }
@@ -363,11 +418,11 @@ class WakeWordEngine(
                         consecutiveZeroChunks = 0
                         appendRing(buffer, read)
 
-                        val isFinal = runCatching { rec.acceptWaveForm(buffer, read) }.getOrDefault(false)
+                        val isFinal = session.acceptWaveForm(buffer, read)
                         val heardText = if (isFinal) {
-                            extractFinalText(runCatching { rec.result }.getOrDefault(""))
+                            extractFinalText(session.readResultJson(true))
                         } else {
-                            extractPartialText(runCatching { rec.partialResult }.getOrDefault(""))
+                            extractPartialText(session.readResultJson(false))
                         }
 
                         val activePhrases = wakePhrasesProvider().map { it.trim().lowercase() }.filter { it.isNotBlank() }
@@ -420,7 +475,11 @@ class WakeWordEngine(
                     }
                 } finally {
                     val wasStopped = stopRequested.get()
-                    releaseResourcesLocked(activeRecord, rec)
+                    synchronized(stateLock) {
+                        if (activeSession === session) activeSession = null
+                        if (worker === Thread.currentThread()) worker = null
+                    }
+                    session.releaseOnce()
                     running.set(false)
                     if (!wakeTriggered) {
                         _status.value = _status.value.copy(
@@ -473,10 +532,10 @@ class WakeWordEngine(
                 return false
             }
 
-            enableNoiseSuppressor(record.audioSessionId)
+            val ns = createNoiseSuppressor(record.audioSessionId)
+            val session = VoskSession(record, rec, ns)
             stopRequested.set(false)
-            recognizer = rec
-            audioRecord = record
+            activeSession = session
             running.set(true)
             _status.value = _status.value.copy(running = true, statusText = "testing wake word")
 
@@ -486,16 +545,16 @@ class WakeWordEngine(
                 var lastHeardSent = ""
                 try {
                     while (running.get() && !stopRequested.get()) {
-                        val read = record.read(buf, 0, buf.size)
+                        val read = session.record.read(buf, 0, buf.size)
                         if (read <= 0) {
                             if (read < 0) break
                             continue
                         }
-                        val isFinal = runCatching { rec.acceptWaveForm(buf, read) }.getOrDefault(false)
+                        val isFinal = session.acceptWaveForm(buf, read)
                         val text = if (isFinal) {
-                            extractFinalText(runCatching { rec.result }.getOrDefault(""))
+                            extractFinalText(session.readResultJson(true))
                         } else {
-                            extractPartialText(runCatching { rec.partialResult }.getOrDefault(""))
+                            extractPartialText(session.readResultJson(false))
                         }
                         if (text.isNotBlank() && text != lastHeardSent) {
                             lastHeardSent = text
@@ -508,7 +567,11 @@ class WakeWordEngine(
                         }
                     }
                 } finally {
-                    releaseResourcesLocked(record, rec)
+                    synchronized(stateLock) {
+                        if (activeSession === session) activeSession = null
+                        if (worker === Thread.currentThread()) worker = null
+                    }
+                    session.releaseOnce()
                     running.set(false)
                     _status.value = _status.value.copy(running = false, statusText = "standby")
                 }
@@ -517,19 +580,11 @@ class WakeWordEngine(
         }
     }
 
-    private fun releaseResourcesLocked(activeRecord: AudioRecord?, rec: Recognizer?) {
-        val nsToRelease: NoiseSuppressor?
-        synchronized(stateLock) {
-            nsToRelease = noiseSuppressor
-            noiseSuppressor = null
-            if (audioRecord === activeRecord) audioRecord = null
-            if (recognizer === rec) recognizer = null
-            worker = null
-        }
-        runCatching { activeRecord?.stop() }
-        runCatching { nsToRelease?.release() }
-        runCatching { activeRecord?.release() }
-        runCatching { rec?.close() }
+    private fun createNoiseSuppressor(sessionId: Int): NoiseSuppressor? {
+        if (!NoiseSuppressor.isAvailable()) return null
+        return runCatching {
+            NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+        }.getOrNull()
     }
 
     private fun isAllZeroSamples(bytes: ByteArray, length: Int): Boolean {
@@ -567,15 +622,6 @@ class WakeWordEngine(
             start += step / 2
         }
         return best
-    }
-
-    private fun enableNoiseSuppressor(sessionId: Int) {
-        if (NoiseSuppressor.isAvailable()) {
-            runCatching { noiseSuppressor?.release() }
-            noiseSuppressor = runCatching {
-                NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-            }.getOrNull()
-        }
     }
 
     private fun resetRingBuffer() {
@@ -672,30 +718,22 @@ class WakeWordEngine(
 
     fun stop() {
         val threadToJoin: Thread?
-        val recToClose: Recognizer?
-        val recordToRelease: AudioRecord?
-        val nsToRelease: NoiseSuppressor?
+        val sessionToRelease: VoskSession?
 
         synchronized(stateLock) {
             stopRequested.set(true)
             running.set(false)
             threadToJoin = worker
             worker = null
-            recToClose = recognizer
-            recognizer = null
-            recordToRelease = audioRecord
-            audioRecord = null
-            nsToRelease = noiseSuppressor
-            noiseSuppressor = null
-            runCatching { recordToRelease?.stop() }
+            sessionToRelease = activeSession
+            activeSession = null
+            sessionToRelease?.stopRecordingOnly()
         }
 
         if (threadToJoin != null && threadToJoin !== Thread.currentThread()) {
-            runCatching { threadToJoin.join(700) }
+            runCatching { threadToJoin.join(1_500) }
         }
-        runCatching { nsToRelease?.release() }
-        runCatching { recordToRelease?.release() }
-        runCatching { recToClose?.close() }
+        sessionToRelease?.releaseOnce()
         _status.value = _status.value.copy(running = false, statusText = "standby")
     }
 

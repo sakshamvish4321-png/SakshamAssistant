@@ -1,5 +1,6 @@
 """Database layer for call signals, screened call records, and DPDP retention cleanup."""
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -38,6 +39,7 @@ class CallDatabase:
                     auto_mute_promo INTEGER DEFAULT 1,
                     allow_address_with_permission INTEGER DEFAULT 1,
                     custom_instructions TEXT DEFAULT '',
+                    gemini_live_model TEXT DEFAULT '',
                     consumed INTEGER DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_signals_digits_ts
@@ -57,6 +59,8 @@ class CallDatabase:
                 );
                 """
             )
+            with contextlib.suppress(sqlite3.OperationalError):
+                conn.execute("ALTER TABLE pre_call_signals ADD COLUMN gemini_live_model TEXT DEFAULT ''")
 
     def save_signal(self, payload: Dict[str, Any]) -> None:
         with self._connect() as conn:
@@ -65,8 +69,8 @@ class CallDatabase:
                 INSERT OR REPLACE INTO pre_call_signals (
                     call_id, device_id, caller_number, caller_digits, timestamp_ms,
                     user_name, language, max_duration_sec, auto_mute_promo,
-                    allow_address_with_permission, custom_instructions, consumed
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    allow_address_with_permission, custom_instructions, gemini_live_model, consumed
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
                 """,
                 (
                     payload["call_id"],
@@ -80,6 +84,7 @@ class CallDatabase:
                     1 if payload.get("auto_mute_promo", True) else 0,
                     1 if payload.get("allow_address_with_permission", True) else 0,
                     payload.get("custom_instructions", ""),
+                    payload.get("gemini_live_model", ""),
                 ),
             )
 

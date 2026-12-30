@@ -318,6 +318,17 @@ object ToolSchemas {
             )
             add(
                 fn(
+                    "set_gemini_model",
+                    "Change the active Gemini model used for live voice, fast chat, or reasoning.",
+                    mapOf(
+                        "target" to prop("string", "live, fast, or reasoning"),
+                        "model" to prop("string", "Gemini model ID such as gemini-2.5-flash, gemini-2.5-pro, or models/gemini-2.5-flash-native-audio-preview-12-2025")
+                    ),
+                    required = listOf("target", "model")
+                )
+            )
+            add(
+                fn(
                     "save_memory",
                     "Save a persistent personal fact or preference locally (only when Private Mode is off).",
                     mapOf(

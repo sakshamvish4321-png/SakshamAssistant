@@ -258,6 +258,10 @@ fun WorkspaceScreen(
                         onSelectRoutingMode = { controller.llmProviderStore.setRoutingMode(it) },
                         onSelectVoicePolicy = { controller.llmProviderStore.setVoiceEnginePolicy(it) },
                         onSelectProvider = { controller.llmProviderStore.setPreferredProvider(it) },
+                        onSaveGeminiModels = { fast, reasoning, live ->
+                            controller.llmProviderStore.setGeminiModels(fast, reasoning, live)
+                        },
+                        onFetchGeminiCatalog = { controller.fetchAvailableGeminiModels() },
                         onSaveOpenAi = { key, model -> controller.llmProviderStore.setOpenAiConfig(key, model) },
                         onSaveAnthropic = { key, model -> controller.llmProviderStore.setAnthropicConfig(key, model) },
                         onSaveCustomEndpoint = { u, k, m -> controller.llmProviderStore.setCustomEndpointConfig(u, k, m) },

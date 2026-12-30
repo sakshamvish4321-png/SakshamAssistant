@@ -1,7 +1,41 @@
 package com.cailin.assistant.data
 
 object CailinConstants {
-    const val MODEL_ID = "models/gemini-3.1-flash-live-preview"
+    const val DEFAULT_GEMINI_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
+    const val DEFAULT_GEMINI_FAST_MODEL = "gemini-2.5-flash"
+    const val DEFAULT_GEMINI_REASONING_MODEL = "gemini-2.5-pro"
+    const val MODEL_ID = DEFAULT_GEMINI_LIVE_MODEL
+
+    val GEMINI_LIVE_MODEL_PRESETS = listOf(
+        "models/gemini-3.1-flash-live-preview",
+        "models/gemini-2.5-flash-native-audio-preview-12-2025",
+        "models/gemini-2.5-flash-preview-native-audio-dialog",
+        "models/gemini-2.0-flash-live-001"
+    )
+
+    val GEMINI_FAST_MODEL_PRESETS = listOf(
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-3-flash-preview"
+    )
+
+    val GEMINI_REASONING_MODEL_PRESETS = listOf(
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+        "gemini-3-pro-preview"
+    )
+
+    fun normalizeGeminiLiveModel(raw: String): String {
+        val clean = raw.trim().replace(" ", "")
+        if (clean.isEmpty()) return DEFAULT_GEMINI_LIVE_MODEL
+        return if (clean.startsWith("models/")) clean else "models/$clean"
+    }
+
+    fun normalizeGeminiTextModel(raw: String, fallback: String = DEFAULT_GEMINI_FAST_MODEL): String {
+        val clean = raw.trim().replace(" ", "").removePrefix("models/")
+        return clean.ifEmpty { fallback.removePrefix("models/") }
+    }
     const val WS_BASE_URL =
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 

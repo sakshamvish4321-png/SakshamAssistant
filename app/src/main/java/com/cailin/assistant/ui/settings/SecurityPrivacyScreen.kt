@@ -53,6 +53,8 @@ fun SecurityPrivacyScreen(
     onOpenMemories: () -> Unit,
     onExportPlainJson: () -> Unit,
     onExportEncrypted: (String) -> Unit,
+    onRestorePlainJson: () -> Unit = {},
+    onRestoreEncrypted: (String) -> Unit = {},
     onDeleteData: (DeletionScope) -> Unit,
     onBack: () -> Unit
 ) {
@@ -201,12 +203,12 @@ fun SecurityPrivacyScreen(
         )
         Hairline(hairline)
 
-        // Data Export
-        SectionLabel("data export (api key excluded)")
+        // Data Export & Restore
+        SectionLabel("data export & restore (api key excluded)")
         MinimalInputField(
             value = exportPassphrase,
             onValueChange = { exportPassphrase = it },
-            placeholder = "optional passphrase for encrypted backup"
+            placeholder = "passphrase (required for encrypted export/restore)"
         )
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -225,6 +227,27 @@ fun SecurityPrivacyScreen(
                 modifier = Modifier.clickable {
                     if (exportPassphrase.isNotBlank()) {
                         onExportEncrypted(exportPassphrase)
+                    }
+                }
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "restore json",
+                style = CailinTextStyles.actionMono,
+                color = palette.foreground,
+                modifier = Modifier.clickable { onRestorePlainJson() }
+            )
+            Text(
+                text = "restore encrypted",
+                style = CailinTextStyles.actionMono,
+                color = palette.accent,
+                modifier = Modifier.clickable {
+                    if (exportPassphrase.isNotBlank()) {
+                        onRestoreEncrypted(exportPassphrase)
                     }
                 }
             )

@@ -35,11 +35,14 @@ object LiveProtocol {
         voiceName: String,
         systemInstruction: String,
         includeTools: Boolean = true,
-        includeOutputTranscription: Boolean = false
+        includeOutputTranscription: Boolean = false,
+        modelId: String = CailinConstants.DEFAULT_GEMINI_LIVE_MODEL,
+        silenceDurationMs: Int = 320
     ): String {
         val root = JsonObject()
+        val resolvedModel = CailinConstants.normalizeGeminiLiveModel(modelId)
         val setup = JsonObject().apply {
-            addProperty("model", CailinConstants.MODEL_ID)
+            addProperty("model", resolvedModel)
 
             val genConfig = JsonObject().apply {
                 add("responseModalities", JsonArray().apply { add("AUDIO") })
@@ -64,7 +67,7 @@ object LiveProtocol {
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", JsonObject().apply {
                     addProperty("disabled", false)
-                    addProperty("silenceDurationMs", 320)
+                    addProperty("silenceDurationMs", silenceDurationMs.coerceIn(150, 1200))
                 })
             })
 

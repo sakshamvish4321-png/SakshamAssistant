@@ -23,6 +23,7 @@ class MicRecorder(
     private val onError: (String) -> Unit
 ) {
     private val running = AtomicBoolean(false)
+    private val released = AtomicBoolean(false)
     private var worker: Thread? = null
     private var audioRecord: AudioRecord? = null
     private var aec: AcousticEchoCanceler? = null
@@ -46,6 +47,7 @@ class MicRecorder(
             return false
         }
 
+        released.set(false)
         audioRecord = record
         enableEffects(record.audioSessionId)
         running.set(true)
@@ -54,25 +56,31 @@ class MicRecorder(
         worker = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val buffer = ByteArray(CailinConstants.MIC_CHUNK_BYTES)
-            while (running.get()) {
-                val read = record.read(buffer, 0, buffer.size)
-                if (read <= 0) {
-                    if (read < 0 && running.get()) {
-                        onError("mic read error $read")
-                        break
+            try {
+                while (running.get()) {
+                    val read = record.read(buffer, 0, buffer.size)
+                    if (read <= 0) {
+                        if (read < 0 && running.get()) {
+                            onError("mic read error $read")
+                            break
+                        }
+                        continue
                     }
-                    continue
-                }
-                val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
-                val level = computeRmsLevel(chunk, read)
-                if (level == 0f && lastReportedLevel != 0f || abs(level - lastReportedLevel) >= 0.015f) {
-                    lastReportedLevel = level
-                    onAudioLevel(level)
-                }
+                    val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                    val level = computeRmsLevel(chunk, read)
+                    if (level == 0f && lastReportedLevel != 0f || abs(level - lastReportedLevel) >= 0.015f) {
+                        lastReportedLevel = level
+                        onAudioLevel(level)
+                    }
 
-                // Mute sending briefly at session start so the chime does not echo.
-                if (System.currentTimeMillis() - startMs >= CailinConstants.MIC_MUTE_STARTUP_MS) {
-                    onChunk(chunk)
+                    // Mute sending briefly at session start so the chime does not echo.
+                    if (System.currentTimeMillis() - startMs >= CailinConstants.MIC_MUTE_STARTUP_MS) {
+                        onChunk(chunk)
+                    }
+                }
+            } finally {
+                if (!running.get()) {
+                    releaseAudioOnce(record)
                 }
             }
         }, "CailinMicRecorder").also { it.start() }
@@ -152,15 +160,21 @@ class MicRecorder(
         val t = worker
         worker = null
         if (t != null && t !== Thread.currentThread()) {
-            runCatching { t.join(500) }
+            runCatching { t.join(800) }
         }
+        releaseAudioOnce(record)
+        onAudioLevel(0f)
+    }
+
+    private fun releaseAudioOnce(record: AudioRecord?) {
+        if (!released.compareAndSet(false, true)) return
         runCatching { aec?.release() }
         runCatching { ns?.release() }
         runCatching { agc?.release() }
         aec = null
         ns = null
         agc = null
+        runCatching { record?.stop() }
         runCatching { record?.release() }
-        onAudioLevel(0f)
     }
 }

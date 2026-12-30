@@ -89,15 +89,16 @@ jobs:
             "releaseDate": "$(date -u +%Y-%m-%d)",
             "mandatory": false,
             "newFeatures": [
-              "Google Pixel + Water Glassical (Liquid Glass) UI across Home, Settings, Calls & Workspace",
-              "Cailin Calling Assistant (auto-answer & talk for saved/unknown callers, quick dialer & call screening)",
-              "Upgraded Wake Word Engine with unconstrained Vosk + phonetic & fuzzy Hinglish matching",
-              "Complete Update Center with public/private GitHub Releases, cached APK detection, check intervals & SHA-256 verification"
+              "Dynamic Gemini Model Selector across Settings, Control Center, Workspace & Voice (no hardcoded model; supports Live API discovery + Live/Fast/Reasoning presets & custom IDs)",
+              "Live Voice Captions on Home Orb + automatic Voice-to-Workspace transcript history sync",
+              "Encrypted & JSON Backup Restore in Security & Privacy (restores memories, commands, personalization & model settings)",
+              "In-App Crash Reporter & Last Crash Log viewer in Control Center",
+              "Public GitHub Repository for instant token-free direct OTA updates inside Cailin"
             ],
             "bugFixes": [
-              "Fixed Vosk OOV grammar dropping 'Hey Cailin' & silent-mic/API-key wake word freezes",
-              "Fixed Update Center Pause/Cancel race, Unknown Apps permission refresh & private repo asset downloads",
-              "Fixed ScreenActions stale snapshot overwrite bug & detailed Multi-LLM error reporting"
+              "Fixed native Scudo double-free/UAF crash in libvosk.so (WakeWordEngine & OfflineSpeechRecognizer single-owner Recognizer/AudioRecord guard)",
+              "Moved WakeWordEngine stop & live voice session transitions off the Main UI thread to eliminate orb-tap stalls and races",
+              "Fixed MicRecorder resource cleanup and wired VoiceEnginePolicy latency tuning into LiveVoiceSession & Calling Assistant backend"
             ],
             "releaseNotes": "Cailin ${VER_NAME} (versionCode=${VER_CODE})"
           }

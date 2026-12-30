@@ -201,6 +201,7 @@ async def receive_pre_call_signal(request: Request) -> JSONResponse:
         "auto_mute_promo": bool(body.get("auto_mute_promo", True)),
         "allow_address_with_permission": bool(body.get("allow_address_with_permission", True)),
         "custom_instructions": str(body.get("custom_instructions", "")),
+        "gemini_live_model": str(body.get("gemini_live_model", "")).strip(),
     }
     db.save_signal(payload)
     return JSONResponse({"ok": True, "call_id": call_id, "matched_digits": digits})
@@ -236,10 +237,10 @@ async def app_live_socket(ws: WebSocket) -> None:
         app_sockets.pop(device_id, None)
 
 
-async def _open_gemini_live(system_prompt: str) -> Optional[Any]:
+async def _open_gemini_live(system_prompt: str, live_model_override: str = "") -> Optional[Any]:
     if not settings.gemini_api_key:
         return None
-    model = settings.gemini_live_model
+    model = (live_model_override or settings.gemini_live_model).strip() or settings.gemini_live_model
     if not model.startswith("models/"):
         model = f"models/{model}"
     url = f"{GEMINI_LIVE_WS_URL}?key={settings.gemini_api_key}"
@@ -449,10 +450,12 @@ async def exotel_agentstream_ws(ws: WebSocket) -> None:
                 stream_sid = start_meta.get("streamSid", "")
                 caller_number = start_meta.get("from", "") or start_meta.get("caller", "")
                 matched = db.match_recent_signal(last_10_digits(caller_number))
+                matched_model = ""
                 if matched:
                     call_id = matched["call_id"]
                     device_id = matched["device_id"]
                     max_duration = int(matched.get("max_duration_sec", settings.default_max_call_seconds))
+                    matched_model = str(matched.get("gemini_live_model", "") or "").strip()
                     system_prompt = build_screening_prompt(
                         user_name=matched.get("user_name", ""),
                         language=matched.get("language", "auto"),
@@ -465,7 +468,7 @@ async def exotel_agentstream_ws(ws: WebSocket) -> None:
 
                 active_call_commands[call_id] = cmd_queue
                 try:
-                    gemini_ws = await _open_gemini_live(system_prompt)
+                    gemini_ws = await _open_gemini_live(system_prompt, matched_model)
                 except Exception:
                     gemini_ws = None
 

@@ -163,7 +163,8 @@ class EqualAiCallSession(
         callerNumber: String,
         callerName: String,
         isKnownContact: Boolean,
-        settings: AiCallScreeningSettings
+        settings: AiCallScreeningSettings,
+        modelId: String = CailinConstants.DEFAULT_GEMINI_LIVE_MODEL
     ): Boolean {
         if (apiKey.isBlank()) {
             DiagnosticLogger.log("CailinCallAssist", "Skipped: Gemini API key not set")
@@ -225,7 +226,8 @@ class EqualAiCallSession(
             voiceName = voiceName,
             systemInstruction = systemPrompt,
             includeTools = false,
-            includeOutputTranscription = true
+            includeOutputTranscription = true,
+            modelId = modelId
         )
 
         val live = GeminiLiveClient { ev -> handleLiveEvent(ev, displayTitle, isKnownContact) }

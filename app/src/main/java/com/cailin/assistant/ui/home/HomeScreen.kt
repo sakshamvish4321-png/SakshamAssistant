@@ -70,6 +70,7 @@ fun HomeScreen(
     orbState: OrbState,
     audioLevel: Float,
     statusText: String,
+    liveCaption: String = "",
     showBatteryPrompt: Boolean,
     orbStyle: OrbStyle = OrbStyle.CLASSIC,
     orbColorMode: OrbColorMode = OrbColorMode.MONOCHROME,
@@ -286,6 +287,24 @@ fun HomeScreen(
                     color = if (effectiveState != OrbState.STANDBY) palette.foreground else palette.secondary,
                     textAlign = TextAlign.Center
                 )
+            }
+
+            if (liveCaption.isNotBlank() && effectiveState != OrbState.STANDBY) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(shape = RoundedCornerShape(18.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = liveCaption,
+                        style = CailinTextStyles.body,
+                        color = palette.foreground,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
 

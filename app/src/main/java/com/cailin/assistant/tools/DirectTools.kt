@@ -39,6 +39,7 @@ import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.ChatHistoryStore
 import com.cailin.assistant.data.CommandActionType
+import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
@@ -75,7 +76,8 @@ class DirectTools(
     private val callNotesStore: CallNotesStore,
     private val messageDraftStore: MessageDraftStore,
     private val aiCallScreeningStore: AiCallScreeningStore? = null,
-    private val aiCallScreeningClient: AiCallScreeningClient? = null
+    private val aiCallScreeningClient: AiCallScreeningClient? = null,
+    private val llmProviderStore: LlmProviderStore? = null
 ) {
     private val confirmedNumbers = ConcurrentHashMap.newKeySet<String>()
     private val confirmedSmsTargets = ConcurrentHashMap.newKeySet<String>()
@@ -683,6 +685,28 @@ class DirectTools(
         return JsonObject().apply {
             addProperty("ok", true)
             addProperty("voice", canonical)
+        }
+    }
+
+    fun setGeminiModel(target: String, model: String): JsonObject {
+        val store = llmProviderStore ?: return err("unavailable", "Model store unavailable.")
+        val cleanModel = model.trim()
+        if (cleanModel.isEmpty()) return err("invalid_model", "Provide a Gemini model ID.")
+        val cur = store.current()
+        return when (target.trim().lowercase()) {
+            "live", "voice" -> {
+                store.setGeminiLiveModel(cleanModel)
+                val resolved = store.current().effectiveGeminiLiveModel()
+                ok("Gemini Live model updated to $resolved (applies on next voice session)")
+            }
+            "reasoning", "pro" -> {
+                store.setGeminiModels(cur.geminiFastModel, cleanModel)
+                ok("Gemini reasoning model updated to ${store.current().geminiReasoningModel}")
+            }
+            else -> {
+                store.setGeminiModels(cleanModel, cur.geminiReasoningModel)
+                ok("Gemini fast model updated to ${store.current().geminiFastModel}")
+            }
         }
     }
 
