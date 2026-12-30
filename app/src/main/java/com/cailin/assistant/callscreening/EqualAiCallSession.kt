@@ -3,6 +3,7 @@ package com.cailin.assistant.callscreening
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -10,6 +11,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Process
 import com.cailin.assistant.audio.PcmPlayer
 import com.cailin.assistant.data.CailinConstants
@@ -121,9 +123,10 @@ INFORMATION TO GATHER (UNKNOWN CALLER):
 }
 
 /**
- * On-device Equal AI voice call bridge:
- * After auto-answering an unanswered call (10s ring), streams call audio with Gemini Live,
- * updates live transcript/waveform UI, supports quick replies & takeover, and stores full details.
+ * On-device Cailin Calling Assistant voice bridge:
+ * After auto-answering an unanswered call (e.g. 10s ring), Cailin streams call audio
+ * with Gemini Live, updates live transcript/waveform UI, supports quick replies & takeover,
+ * and stores full call summary & transcript.
  */
 class EqualAiCallSession(
     private val context: Context,
@@ -163,7 +166,7 @@ class EqualAiCallSession(
         settings: AiCallScreeningSettings
     ): Boolean {
         if (apiKey.isBlank()) {
-            DiagnosticLogger.log("EqualAI", "Skipped: Gemini API key not set")
+            DiagnosticLogger.log("CailinCallAssist", "Skipped: Gemini API key not set")
             return false
         }
         if (active.getAndSet(true)) return true
@@ -181,14 +184,21 @@ class EqualAiCallSession(
             callerNumber = callerNumber,
             callerLabel = displayTitle,
             initialTag = if (isKnownContact) CallTag.PERSONAL else CallTag.UNKNOWN,
-            status = if (isKnownContact) "human-mode conversation active" else "AI gathering caller info...",
+            status = if (isKnownContact) "cailin talking (saved contact)" else "cailin screening unknown caller...",
             maxDurationSec = settings.maxCallDurationSec
         )
 
         val am = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         runCatching {
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val speaker = am.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                if (speaker != null) am.setCommunicationDevice(speaker)
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
+            }
             if (settings.useRootForCallControl) {
                 RootCallHelper.boostInCallSpeakerAudio(appContext)
             }
@@ -230,7 +240,7 @@ class EqualAiCallSession(
 
         val rec = openCallAudioRecord(minBuf, settings.useRootForCallControl)
         if (rec == null) {
-            DiagnosticLogger.log("EqualAI", "AudioRecord unavailable during call")
+            DiagnosticLogger.log("CailinCallAssist", "AudioRecord unavailable during call")
             stop(reasonOverride = "Microphone unavailable during call")
             return false
         }
@@ -265,7 +275,7 @@ class EqualAiCallSession(
             }
         }
 
-        DiagnosticLogger.log("EqualAI", "Started on-device call session for $displayTitle (saved=$isKnownContact)")
+        DiagnosticLogger.log("CailinCallAssist", "Cailin call assistant active for $displayTitle (saved=$isKnownContact)")
         return true
     }
 
@@ -303,6 +313,10 @@ class EqualAiCallSession(
         pcmPlayer = null
         runCatching { geminiClient?.close() }
         geminiClient = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            runCatching { am.clearCommunicationDevice() }
+        }
 
         val durSec = ((System.currentTimeMillis() - currentStartedAtMs) / 1000L).toInt().coerceAtLeast(1)
         val transcript = clientBridge.liveState.value.transcript
@@ -319,7 +333,7 @@ class EqualAiCallSession(
             durationSec = durSec,
             takenOver = takenOver
         )
-        DiagnosticLogger.log("EqualAI", "Ended session (${durSec}s): $finalSummary")
+        DiagnosticLogger.log("CailinCallAssist", "Ended session (${durSec}s): $finalSummary")
     }
 
     private fun handleLiveEvent(event: LiveEvent, displayTitle: String, isKnownContact: Boolean) {
@@ -394,7 +408,7 @@ class EqualAiCallSession(
             }
             runCatching { candidate.startRecording() }
             if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                DiagnosticLogger.log("EqualAI", "Call AudioRecord opened with source=$src")
+                DiagnosticLogger.log("CailinCallAssist", "Call AudioRecord opened with source=$src")
                 return candidate
             }
             runCatching { candidate.stop() }

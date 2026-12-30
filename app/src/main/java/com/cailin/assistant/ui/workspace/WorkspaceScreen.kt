@@ -34,6 +34,8 @@ import com.cailin.assistant.ui.settings.ChipSelectorRow
 import com.cailin.assistant.ui.settings.Hairline
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.waterGlassBackground
+import com.cailin.assistant.ui.theme.waterGlassPill
 import kotlinx.coroutines.launch
 
 /**
@@ -92,34 +94,47 @@ fun WorkspaceScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .waterGlassBackground()
             .systemBarsPadding()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 20.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "workspace · ${if (isOnline) "online" else "offline"}",
-                    style = CailinTextStyles.statusMono,
-                    color = palette.secondary
-                )
-                Text(
-                    text = "done",
-                    style = CailinTextStyles.actionMono,
-                    color = palette.foreground,
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onBack
+                Column {
+                    Text(
+                        text = "Workspace",
+                        style = CailinTextStyles.pixelTitle,
+                        color = palette.foreground
                     )
-                )
+                    Text(
+                        text = if (isOnline) "online · multi-llm ready" else "offline mode",
+                        style = CailinTextStyles.statusMono,
+                        color = palette.secondary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .waterGlassPill()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onBack
+                        )
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "Done",
+                        style = CailinTextStyles.actionMono,
+                        color = palette.accent
+                    )
+                }
             }
 
             ChipSelectorRow(

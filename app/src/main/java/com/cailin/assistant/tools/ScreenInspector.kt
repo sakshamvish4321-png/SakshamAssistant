@@ -75,6 +75,8 @@ class ScreenInspector(private val context: Context) {
     private var lastSnapshot: ScreenSnapshot? = null
     private val appLabelCache = ConcurrentHashMap<String, String>()
 
+    fun currentSnapshot(): ScreenSnapshot? = lastSnapshot
+
     fun inspectNow(): ScreenSnapshot? {
         val service = CailinAccessibilityService.instance ?: return null
         var snap = service.runOnWorkerBlocking { captureOnWorker(service) }

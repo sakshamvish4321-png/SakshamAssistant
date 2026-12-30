@@ -2,6 +2,7 @@ package com.cailin.assistant.data
 
 import android.content.Context
 import android.net.Uri
+import com.cailin.assistant.update.VersionManager
 import com.google.gson.GsonBuilder
 import java.time.Instant
 
@@ -44,7 +45,7 @@ class DataBackupManager(
     fun buildExportJson(): String {
         val payload = CailinExportPayload(
             exportedAt = Instant.now().toString(),
-            appVersion = "2.0.0",
+            appVersion = VersionManager.getInstalledInfo(context).versionName,
             note = "Gemini API key and raw voiceprint embeddings are intentionally excluded for security.",
             userName = preferences.getUserName(),
             language = preferences.getLanguage(),

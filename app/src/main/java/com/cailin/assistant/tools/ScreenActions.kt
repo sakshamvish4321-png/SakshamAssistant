@@ -85,14 +85,15 @@ class ScreenActions(
         val (service, connErr) = requireConnectedService()
         if (service == null) return@withAutomationSlot connErr!!
 
-        val pre = inspector.inspectNow() ?: return@withAutomationSlot errorResult("stale_screen", "Look again.")
-        if (BlockedApps.isBlockedPackage(pre.packageName)) {
-            return@withAutomationSlot errorResult("blocked_app", "Tell the user to handle banking/payment/auth apps themselves.")
-        }
-
         val (element, err) = inspector.resolveElement(number, label)
         if (element == null) {
             return@withAutomationSlot errorResult(err ?: "stale_screen", "Call inspect_screen and try again.")
+        }
+
+        val pre = inspector.currentSnapshot()
+            ?: return@withAutomationSlot errorResult("stale_screen", "Look again.")
+        if (BlockedApps.isBlockedPackage(pre.packageName)) {
+            return@withAutomationSlot errorResult("blocked_app", "Tell the user to handle banking/payment/auth apps themselves.")
         }
 
         if (securityStore.current().confirmRiskyTaps &&
@@ -146,14 +147,15 @@ class ScreenActions(
         val (service, connErr) = requireConnectedService()
         if (service == null) return@withAutomationSlot connErr!!
 
-        val pre = inspector.inspectNow() ?: return@withAutomationSlot errorResult("stale_screen", "Look again.")
-        if (BlockedApps.isBlockedPackage(pre.packageName)) {
-            return@withAutomationSlot errorResult("blocked_app", "Tell the user to handle this app themselves.")
-        }
-
         val (element, err) = inspector.resolveElement(number, label)
         if (element == null) {
             return@withAutomationSlot errorResult(err ?: "stale_screen", "Call inspect_screen and try again.")
+        }
+
+        val pre = inspector.currentSnapshot()
+            ?: return@withAutomationSlot errorResult("stale_screen", "Look again.")
+        if (BlockedApps.isBlockedPackage(pre.packageName)) {
+            return@withAutomationSlot errorResult("blocked_app", "Tell the user to handle this app themselves.")
         }
 
         if (element.isPassword ||

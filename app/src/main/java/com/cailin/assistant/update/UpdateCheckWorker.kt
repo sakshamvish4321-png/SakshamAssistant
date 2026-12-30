@@ -19,6 +19,7 @@ import com.cailin.assistant.MainActivity
 import com.cailin.assistant.R
 import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.data.EncryptedVault
+import com.cailin.assistant.data.LlmProviderStore
 import java.util.concurrent.TimeUnit
 
 /**
@@ -35,11 +36,15 @@ class UpdateCheckWorker(
         val settings = store.currentSettings()
         if (!settings.autoCheckEnabled) return Result.success()
 
+        val token = store.getGithubToken().ifBlank {
+            LlmProviderStore(vault).getGitHubToken()
+        }
         val installed = VersionManager.getInstalledInfo(applicationContext)
         val outcome = UpdateChecker.checkForUpdate(
             installedVersionCode = installed.versionCode,
             settings = settings,
-            forceManual = false
+            forceManual = false,
+            githubToken = token
         )
         if (!outcome.ok || outcome.skippedReason.isNotEmpty()) {
             return Result.success()
@@ -65,14 +70,18 @@ class UpdateCheckWorker(
         private const val CHANNEL_ID = "cailin_ota_updates_channel"
         private const val NOTIF_ID = 3088
 
-        fun schedulePeriodic(context: Context, intervalHours: Int = 12) {
+        fun schedulePeriodic(
+            context: Context,
+            intervalHours: Int = 12,
+            replacePolicy: Boolean = false
+        ) {
             val req = PeriodicWorkRequestBuilder<UpdateCheckWorker>(
                 intervalHours.coerceAtLeast(6).toLong(),
                 TimeUnit.HOURS
             ).build()
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                if (replacePolicy) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
                 req
             )
         }

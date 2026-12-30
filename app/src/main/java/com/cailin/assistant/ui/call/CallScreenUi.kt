@@ -58,6 +58,8 @@ import com.cailin.assistant.ui.settings.SectionLabel
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
 import com.cailin.assistant.ui.theme.liquidGlassSurface
+import com.cailin.assistant.ui.theme.waterGlassBackground
+import com.cailin.assistant.ui.theme.waterGlassPill
 
 private enum class DuringCallTab(val label: String) {
     TASKS("tasks"),
@@ -125,7 +127,8 @@ fun CallScreenUi(
     onCancelTask: (String) -> Unit,
     onRetryTask: (String) -> Unit,
     onRunAssistantCommand: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialDialNumber: String = ""
 ) {
     val palette = LocalCailinPalette.current
     val hairline = with(LocalDensity.current) { 1.toDp() }
@@ -134,43 +137,56 @@ fun CallScreenUi(
     var aiScreeningMode by remember(initialOpenAiScreening, liveScreeningState.isLive) {
         mutableStateOf(initialOpenAiScreening || liveScreeningState.isLive)
     }
+    var quickDialInput by remember(initialDialNumber) { mutableStateOf(initialDialNumber) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .waterGlassBackground()
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
+            .padding(horizontal = 20.dp)
     ) {
-        // Header bar
+        // Pixel Water-Glass Header bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 18.dp, bottom = 14.dp),
+                .padding(top = 16.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (aiScreeningMode) "cailin ai screening" else "cailin call",
-                style = CailinTextStyles.statusMono,
-                color = palette.secondary
+                text = if (aiScreeningMode) "Cailin Call Screen" else "Cailin Calling",
+                style = CailinTextStyles.pixelTitle,
+                color = palette.foreground
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!aiScreeningMode) {
+                    Box(
+                        modifier = Modifier
+                            .waterGlassPill(highlight = assistantExpanded)
+                            .clickable { assistantExpanded = !assistantExpanded }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = if (assistantExpanded) "Hide Assist" else "Assist",
+                            style = CailinTextStyles.statusMono,
+                            color = palette.accent
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .waterGlassPill()
+                        .clickable { onBack() }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
                     Text(
-                        text = if (assistantExpanded) "hide assist" else "during-call assist",
+                        text = "Close",
                         style = CailinTextStyles.actionMono,
-                        color = palette.accent,
-                        modifier = Modifier.clickable { assistantExpanded = !assistantExpanded }
+                        color = palette.foreground
                     )
                 }
-                Text(
-                    text = "close",
-                    style = CailinTextStyles.actionMono,
-                    color = palette.foreground,
-                    modifier = Modifier.clickable { onBack() }
-                )
             }
         }
 
@@ -397,6 +413,70 @@ fun CallScreenUi(
                     .padding(vertical = 6.dp),
                 textAlign = TextAlign.Center
             )
+        }
+
+        // Quick Pixel Dialer & Contact Search Card when idle
+        if (!callSnapshot.phase.isOngoingOrRinging()) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(shape = RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Quick Dial & Contact Search", style = CailinTextStyles.pixelSection, color = palette.accent)
+                MinimalInputField(
+                    value = quickDialInput,
+                    onValueChange = {
+                        quickDialInput = it
+                        if (it.isNotBlank()) onSearchContacts(it)
+                    },
+                    placeholder = "Enter phone number or contact name..."
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .waterGlassPill(highlight = quickDialInput.isNotBlank())
+                            .clickable(enabled = quickDialInput.isNotBlank()) {
+                                val target = quickDialInput.trim()
+                                val contactMatch = contactResults.firstOrNull {
+                                    it.displayName.equals(target, ignoreCase = true) ||
+                                        it.phoneNumber == target
+                                } ?: contactResults.firstOrNull()
+                                if (target.any { it.isDigit() } && target.none { it.isLetter() }) {
+                                    onCallNumber(target, target)
+                                } else if (contactMatch != null) {
+                                    onCallNumber(contactMatch.phoneNumber, contactMatch.displayName)
+                                }
+                            }
+                            .padding(horizontal = 18.dp, vertical = 9.dp)
+                    ) {
+                        Text("Call via Cailin", style = CailinTextStyles.actionMono, color = palette.accent)
+                    }
+                }
+                if (quickDialInput.isNotBlank() && contactResults.isNotEmpty()) {
+                    contactResults.take(4).forEach { match ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCallNumber(match.phoneNumber, match.displayName) }
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(match.displayName, style = CailinTextStyles.body, color = palette.foreground)
+                                Text("${match.phoneNumber} (${match.phoneTypeLabel})", style = CailinTextStyles.statusMono, color = palette.secondary)
+                            }
+                            Text("Call", style = CailinTextStyles.actionMono, color = palette.accent)
+                        }
+                    }
+                }
+            }
         }
 
         // Embedded Silent During-Call Assistant Panel

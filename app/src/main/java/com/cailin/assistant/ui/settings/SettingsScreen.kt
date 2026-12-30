@@ -57,8 +57,12 @@ import com.cailin.assistant.data.WakeListeningMode
 import com.cailin.assistant.data.WakeWordConfig
 import com.cailin.assistant.service.AssistantControlState
 import com.cailin.assistant.ui.orb.OrbState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.liquidGlassSurface
+import com.cailin.assistant.ui.theme.waterGlassBackground
+import com.cailin.assistant.ui.theme.waterGlassPill
 import com.cailin.assistant.ui.update.UpdateCenterScreen
 import com.cailin.assistant.update.InstallSessionStatus
 import com.cailin.assistant.update.InstalledVersionInfo
@@ -257,7 +261,11 @@ fun SettingsScreen(
     onToggleLockscreenQuickAssist: (Boolean) -> Unit = {},
     onTestWakeScreen: () -> Unit = {},
     onTestUnlockScreen: () -> Unit = {},
-    onClearDiagnostics: () -> Unit = {}
+    onClearDiagnostics: () -> Unit = {},
+    onSetUpdateCheckIntervalHours: (Int) -> Unit = {},
+    onSaveUpdateGithubRepo: (String) -> Unit = {},
+    onSaveUpdateGithubToken: (String) -> Unit = {},
+    onClearUpdateDownloadCache: () -> Unit = {}
 ) {
     val palette = LocalCailinPalette.current
     val hairline = with(LocalDensity.current) { 1.toDp() }
@@ -290,7 +298,7 @@ fun SettingsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .waterGlassBackground()
             .systemBarsPadding()
     ) {
         AnimatedContent(
@@ -308,150 +316,180 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 24.dp)
+                            .padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 20.dp, bottom = 36.dp),
+                                .padding(top = 18.dp, bottom = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "settings",
-                                style = CailinTextStyles.statusMono,
-                                color = palette.secondary
+                                text = "Settings",
+                                style = CailinTextStyles.pixelTitle,
+                                color = palette.foreground
                             )
-                            Text(
-                                text = "done",
-                                style = CailinTextStyles.actionMono,
-                                color = palette.foreground,
+                            Box(
                                 modifier = Modifier
+                                    .waterGlassPill()
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
                                         onClick = onBack
                                     )
-                                    .padding(vertical = 4.dp)
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = "Done",
+                                    style = CailinTextStyles.actionMono,
+                                    color = palette.accent
+                                )
+                            }
+                        }
+
+                        SectionLabel("AI & Voice")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(shape = RoundedCornerShape(22.dp))
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            SettingsRow(
+                                label = "API Key",
+                                value = maskedApiKey,
+                                hairline = hairline,
+                                onClick = { onRequestApiKeyAccess { page = SettingsPage.API_KEY } }
+                            )
+                            SettingsRow(
+                                label = "Voice",
+                                value = selectedVoice,
+                                hairline = hairline,
+                                onClick = { page = SettingsPage.VOICE }
+                            )
+                            SettingsRow(
+                                label = "Personalization",
+                                value = personalization.personalityPreset.label,
+                                hairline = hairline,
+                                showDivider = false,
+                                onClick = { page = SettingsPage.PERSONALIZATION }
                             )
                         }
 
-                        // Row 1 - api key
-                        SettingsRow(
-                            label = "api key",
-                            value = maskedApiKey,
-                            hairline = hairline,
-                            onClick = { onRequestApiKeyAccess { page = SettingsPage.API_KEY } }
-                        )
-                        // Row 2 - voice
-                        SettingsRow(
-                            label = "voice",
-                            value = selectedVoice.lowercase(),
-                            hairline = hairline,
-                            onClick = { page = SettingsPage.VOICE }
-                        )
-                        // Row 3 - wake word
-                        SettingsRow(
-                            label = "wake word",
-                            value = if (wakeWordEnabled) "on" else "off",
-                            hairline = hairline,
-                            onClick = { onToggleWakeWord(!wakeWordEnabled) }
-                        )
-                        // Row 4 - voice match unlock
-                        SettingsRow(
-                            label = "voice match",
-                            value = when {
-                                voiceMatchEnabled && hasVoicePrint -> "on"
-                                hasVoicePrint -> "enrolled"
-                                else -> "not set"
-                            },
-                            hairline = hairline,
-                            onClick = { page = SettingsPage.VOICE_MATCH }
-                        )
-                        // Row 5 - theme
-                        SettingsRow(
-                            label = "theme",
-                            value = if (darkTheme) "black" else "white",
-                            hairline = hairline,
-                            onClick = { onToggleTheme(!darkTheme) }
-                        )
-                        // Row 6 - phone control
-                        SettingsRow(
-                            label = "phone control",
-                            value = when {
-                                phoneControlConnected -> "on"
-                                phoneControlConfigured -> "re-enable"
-                                else -> "off"
-                            },
-                            hairline = hairline,
-                            onClick = {
-                                if (phoneControlConnected) {
-                                    onOpenAccessibilitySettings()
-                                } else {
-                                    page = SettingsPage.ACCESSIBILITY
+                        SectionLabel("Wake Word & Security")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(shape = RoundedCornerShape(22.dp))
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            SettingsRow(
+                                label = "Always-on Wake Word",
+                                value = if (wakeWordEnabled) "on" else "off",
+                                hairline = hairline,
+                                onClick = { onToggleWakeWord(!wakeWordEnabled) }
+                            )
+                            SettingsRow(
+                                label = "Wake Word Manager",
+                                value = "${wakeWordConfig.entries.count { it.enabled }} active",
+                                hairline = hairline,
+                                onClick = { page = SettingsPage.WAKE_WORDS }
+                            )
+                            SettingsRow(
+                                label = "Voice Match Unlock",
+                                value = when {
+                                    voiceMatchEnabled && hasVoicePrint -> "on"
+                                    hasVoicePrint -> "enrolled"
+                                    else -> "not set"
+                                },
+                                hairline = hairline,
+                                onClick = { page = SettingsPage.VOICE_MATCH }
+                            )
+                            SettingsRow(
+                                label = "Security & Privacy",
+                                value = if (security.privateMode) "private" else if (security.biometricLockEnabled) "locked" else "aes-256",
+                                hairline = hairline,
+                                showDivider = false,
+                                onClick = { page = SettingsPage.SECURITY }
+                            )
+                        }
+
+                        SectionLabel("Cailin Calling Assistant")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(shape = RoundedCornerShape(22.dp))
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            SettingsRow(
+                                label = "Cailin Call Assistant",
+                                value = if (isDefaultDialer) "default dialer" else "companion",
+                                hairline = hairline,
+                                onClick = onOpenCallScreen
+                            )
+                            SettingsRow(
+                                label = "Cailin Call Screening",
+                                value = if (aiScreeningEnabled) "on" else "off",
+                                hairline = hairline,
+                                showDivider = false,
+                                onClick = onOpenAiScreening
+                            )
+                        }
+
+                        SectionLabel("Appearance, System & Updates")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(shape = RoundedCornerShape(22.dp))
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            SettingsRow(
+                                label = "Theme Mode",
+                                value = if (darkTheme) "pixel dark glass" else "pixel light glass",
+                                hairline = hairline,
+                                onClick = { onToggleTheme(!darkTheme) }
+                            )
+                            SettingsRow(
+                                label = "Phone Control (Accessibility)",
+                                value = when {
+                                    phoneControlConnected -> "on"
+                                    phoneControlConfigured -> "re-enable"
+                                    else -> "off"
+                                },
+                                hairline = hairline,
+                                onClick = {
+                                    if (phoneControlConnected) {
+                                        onOpenAccessibilitySettings()
+                                    } else {
+                                        page = SettingsPage.ACCESSIBILITY
+                                    }
                                 }
-                            }
-                        )
-                        // Row 7 - advanced personalization
-                        SettingsRow(
-                            label = "personalization",
-                            value = personalization.personalityPreset.label,
-                            hairline = hairline,
-                            onClick = { page = SettingsPage.PERSONALIZATION }
-                        )
-                        // Row 8 - security & privacy
-                        SettingsRow(
-                            label = "security & privacy",
-                            value = if (security.privateMode) "private" else if (security.biometricLockEnabled) "locked" else "aes-256",
-                            hairline = hairline,
-                            onClick = { page = SettingsPage.SECURITY }
-                        )
-                        // Row 9 - wake word manager
-                        SettingsRow(
-                            label = "wake word manager",
-                            value = "${wakeWordConfig.entries.count { it.enabled }} active",
-                            hairline = hairline,
-                            onClick = { page = SettingsPage.WAKE_WORDS }
-                        )
-                        // Row 10 - control center
-                        SettingsRow(
-                            label = "control center",
-                            value = if (serviceRunning) "running" else "standby",
-                            hairline = hairline,
-                            onClick = { page = SettingsPage.CONTROL_CENTER }
-                        )
-                        // Row 11 - permissions & reliability dashboard
-                        SettingsRow(
-                            label = "reliability & permissions",
-                            value = controlState.accessibilityStatus.label,
-                            hairline = hairline,
-                            onClick = { page = SettingsPage.RELIABILITY }
-                        )
-                        // Row 12 - call assistant
-                        SettingsRow(
-                            label = "call assistant",
-                            value = if (isDefaultDialer) "default dialer" else "companion",
-                            hairline = hairline,
-                            onClick = onOpenCallScreen
-                        )
-                        // Row 13 - ai call screening
-                        SettingsRow(
-                            label = "ai call screening",
-                            value = if (aiScreeningEnabled) "on" else "off",
-                            hairline = hairline,
-                            onClick = onOpenAiScreening
-                        )
-                        // Row 14 - update center
-                        SettingsRow(
-                            label = "update center",
-                            value = if (updateAvailable && latestManifest != null) {
-                                "new v${latestManifest.latestVersionName}"
-                            } else {
-                                "v${installedVersionInfo.versionName}"
-                            },
-                            hairline = hairline,
-                            onClick = { page = SettingsPage.UPDATE_CENTER }
-                        )
+                            )
+                            SettingsRow(
+                                label = "Control Center",
+                                value = if (serviceRunning) "running" else "standby",
+                                hairline = hairline,
+                                onClick = { page = SettingsPage.CONTROL_CENTER }
+                            )
+                            SettingsRow(
+                                label = "Reliability & Permissions",
+                                value = controlState.accessibilityStatus.label,
+                                hairline = hairline,
+                                onClick = { page = SettingsPage.RELIABILITY }
+                            )
+                            SettingsRow(
+                                label = "Update Center",
+                                value = if (updateAvailable && latestManifest != null) {
+                                    "new v${latestManifest.latestVersionName}"
+                                } else {
+                                    "v${installedVersionInfo.versionName}"
+                                },
+                                hairline = hairline,
+                                showDivider = false,
+                                onClick = { page = SettingsPage.UPDATE_CENTER }
+                            )
+                        }
                         Spacer(modifier = Modifier.height(24.dp))
                     }
                 }
@@ -720,6 +758,10 @@ fun SettingsScreen(
                         onToggleNotifications = onToggleUpdateNotifications,
                         onSelectSourceType = onSelectUpdateSourceType,
                         onSaveCustomUrl = onSaveCustomUpdateUrl,
+                        onSetCheckIntervalHours = onSetUpdateCheckIntervalHours,
+                        onSaveGithubRepo = onSaveUpdateGithubRepo,
+                        onSaveGithubToken = onSaveUpdateGithubToken,
+                        onClearDownloadCache = onClearUpdateDownloadCache,
                         onBack = { page = SettingsPage.MAIN }
                     )
                 }
@@ -733,6 +775,7 @@ private fun SettingsRow(
     label: String,
     value: String,
     hairline: androidx.compose.ui.unit.Dp,
+    showDivider: Boolean = true,
     onClick: () -> Unit
 ) {
     val palette = LocalCailinPalette.current
@@ -748,26 +791,35 @@ private fun SettingsRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 22.dp),
+                .padding(vertical = 17.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = label,
                 style = CailinTextStyles.rowTitle,
-                color = palette.foreground
+                color = palette.foreground,
+                modifier = Modifier.weight(1f).padding(end = 10.dp)
             )
-            Text(
-                text = value,
-                style = CailinTextStyles.statusMono,
-                color = palette.secondary
+            Box(
+                modifier = Modifier
+                    .waterGlassPill()
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = value,
+                    style = CailinTextStyles.statusMono,
+                    color = palette.accent
+                )
+            }
+        }
+        if (showDivider) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(hairline)
+                    .background(palette.divider.copy(alpha = 0.55f))
             )
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(hairline)
-                .background(palette.divider)
-        )
     }
 }

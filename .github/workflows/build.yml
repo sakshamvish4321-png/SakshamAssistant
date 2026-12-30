@@ -89,15 +89,15 @@ jobs:
             "releaseDate": "$(date -u +%Y-%m-%d)",
             "mandatory": false,
             "newFeatures": [
-              "AI Call Screening Assistant (CallScreeningService) with Hindi/Hinglish unknown-caller screening",
-              "Live Neon Waveform, Real-Time Transcript, v2 Quick Replies, Takeover & Category Tagging",
-              "Phase 0 Forwarding Test Mode + India Operator Call Forwarding Guide + DPDP Auto-Delete",
-              "Python + Pipecat + Exotel AgentStream Backend Server included in /backend",
-              "Mobile Wake-Up, Lock Screen Open/Dismiss, Screenshot & Camera Voice Tools"
+              "Google Pixel + Water Glassical (Liquid Glass) UI across Home, Settings, Calls & Workspace",
+              "Cailin Calling Assistant (auto-answer & talk for saved/unknown callers, quick dialer & call screening)",
+              "Upgraded Wake Word Engine with unconstrained Vosk + phonetic & fuzzy Hinglish matching",
+              "Complete Update Center with public/private GitHub Releases, cached APK detection, check intervals & SHA-256 verification"
             ],
             "bugFixes": [
-              "Expanded Hinglish wake-word phonetic aliases and post-call mic recovery",
-              "Added offline & takeover-loop fail-safes so contacts and takeover calls always ring"
+              "Fixed Vosk OOV grammar dropping 'Hey Cailin' & silent-mic/API-key wake word freezes",
+              "Fixed Update Center Pause/Cancel race, Unknown Apps permission refresh & private repo asset downloads",
+              "Fixed ScreenActions stale snapshot overwrite bug & detailed Multi-LLM error reporting"
             ],
             "releaseNotes": "Cailin ${VER_NAME} (versionCode=${VER_CODE})"
           }

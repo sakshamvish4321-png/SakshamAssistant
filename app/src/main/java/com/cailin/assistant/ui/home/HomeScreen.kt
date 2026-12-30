@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -38,9 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -56,11 +56,13 @@ import com.cailin.assistant.ui.orb.SakuraPetalOverlay
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
 import com.cailin.assistant.ui.theme.liquidGlassSurface
+import com.cailin.assistant.ui.theme.waterGlassBackground
+import com.cailin.assistant.ui.theme.waterGlassPill
 
 /**
- * Minimal monochrome home screen:
- * (1) centered orb, (2) one small monospace status line,
- * (3) plain text "settings" top-right, (4) hidden debug row on status long-press.
+ * Google Pixel + Water Glassical Home Screen:
+ * Clean Pixel Assistant header, translucent frosted water-glass navigation pills,
+ * centered Sakura Orb, Pixel At-a-Glance status chips, and bottom assistant dock.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -123,20 +125,7 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                if (palette.isDark) {
-                    Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF0E172A),
-                            palette.background
-                        ),
-                        center = Offset(0.5f, 0.45f),
-                        radius = 1200f
-                    )
-                } else {
-                    Brush.verticalGradient(listOf(palette.background, palette.background))
-                }
-            )
+            .waterGlassBackground()
             .systemBarsPadding()
             .onGloballyPositioned { coords ->
                 containerHeightPx = coords.size.height.toFloat()
@@ -152,143 +141,99 @@ fun HomeScreen(
             reducedMotion = reducedMotion,
             wakePulseTrigger = wakePulseTrigger
         )
-        if (privateMode ||
-            (dashboardEnabled && greetingText.isNotBlank()) ||
-            accessibilityWarning ||
-            activeCallLabel.isNotBlank() ||
-            aiScreeningLabel.isNotBlank() ||
-            updateAvailableLabel.isNotBlank()
+
+        // Top Pixel Water-Glass Bar
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (dashboardEnabled && greetingText.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .waterGlassPill(highlight = effectiveState != OrbState.STANDBY)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (effectiveState != OrbState.STANDBY) palette.glowCyan else palette.accent
+                            )
+                    )
                     Text(
-                        text = greetingText.lowercase(),
-                        style = CailinTextStyles.statusMono,
+                        text = "Cailin",
+                        style = CailinTextStyles.actionMono,
                         color = palette.foreground
                     )
                 }
-                if (privateMode) {
-                    Text(
-                        text = "private mode",
-                        style = CailinTextStyles.statusMono,
-                        color = palette.accent,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onTogglePrivateMode
-                        )
-                    )
+
+                Row(
+                    modifier = Modifier
+                        .waterGlassPill()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TopGlassNavChip("Calls", onClick = onOpenCallScreen)
+                    TopGlassNavChip("Control", onClick = onOpenControlCenter)
+                    TopGlassNavChip("Workspace", onClick = onOpenWorkspace)
+                    TopGlassNavChip("Settings", onClick = onOpenSettings, accent = true)
                 }
-                if (activeCallLabel.isNotBlank()) {
-                    Text(
-                        text = activeCallLabel.lowercase(),
-                        style = CailinTextStyles.statusMono,
-                        color = palette.accent,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenCallScreen
-                        )
-                    )
-                }
-                if (aiScreeningLabel.isNotBlank()) {
-                    Text(
-                        text = aiScreeningLabel.lowercase(),
-                        style = CailinTextStyles.statusMono,
-                        color = palette.glowCyan,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenAiScreening
-                        )
-                    )
-                }
-                if (accessibilityWarning) {
-                    Text(
-                        text = "accessibility off -> fix",
-                        style = CailinTextStyles.statusMono,
-                        color = palette.accent,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenAccessibilitySettings
-                        )
-                    )
-                }
-                if (updateAvailableLabel.isNotBlank()) {
-                    Text(
-                        text = updateAvailableLabel.lowercase(),
-                        style = CailinTextStyles.statusMono,
-                        color = palette.accent,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenUpdateCenter
-                        )
-                    )
+            }
+
+            // Pixel At-a-Glance status badges
+            if (privateMode ||
+                (dashboardEnabled && greetingText.isNotBlank()) ||
+                accessibilityWarning ||
+                activeCallLabel.isNotBlank() ||
+                aiScreeningLabel.isNotBlank() ||
+                updateAvailableLabel.isNotBlank()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (dashboardEnabled && greetingText.isNotBlank()) {
+                        StatusGlassBadge(greetingText, onClick = {})
+                    }
+                    if (privateMode) {
+                        StatusGlassBadge("Private mode", highlight = true, onClick = onTogglePrivateMode)
+                    }
+                    if (activeCallLabel.isNotBlank()) {
+                        StatusGlassBadge(activeCallLabel, highlight = true, onClick = onOpenCallScreen)
+                    }
+                    if (aiScreeningLabel.isNotBlank()) {
+                        StatusGlassBadge(aiScreeningLabel, highlight = true, onClick = onOpenAiScreening)
+                    }
+                    if (accessibilityWarning) {
+                        StatusGlassBadge("Accessibility off · Fix", highlight = true, onClick = onOpenAccessibilitySettings)
+                    }
+                    if (updateAvailableLabel.isNotBlank()) {
+                        StatusGlassBadge(updateAvailableLabel, highlight = true, onClick = onOpenUpdateCenter)
+                    }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "calls",
-                style = CailinTextStyles.actionMono,
-                color = palette.secondary,
-                modifier = Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onOpenCallScreen
-                )
-            )
-            Text(
-                text = "control",
-                style = CailinTextStyles.actionMono,
-                color = palette.secondary,
-                modifier = Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onOpenControlCenter
-                )
-            )
-            Text(
-                text = "workspace",
-                style = CailinTextStyles.actionMono,
-                color = palette.secondary,
-                modifier = Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onOpenWorkspace
-                )
-            )
-            Text(
-                text = "settings",
-                style = CailinTextStyles.actionMono,
-                color = palette.secondary,
-                modifier = Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onOpenSettings
-                )
-            )
-        }
-
+        // Center Sakura Orb + Pixel Water-Glass Status Pill
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             CailinOrb(
@@ -299,8 +244,8 @@ fun HomeScreen(
                 orbColorMode = orbColorMode,
                 speedScale = orbSpeedScale,
                 modifier = Modifier
-                    .fillMaxWidth(0.78f)
-                    .widthIn(max = 320.dp)
+                    .fillMaxWidth(0.74f)
+                    .widthIn(max = 310.dp)
                     .aspectRatio(1f)
                     .onGloballyPositioned { coords ->
                         orbRadiusPx = coords.size.width * 0.42f
@@ -313,47 +258,51 @@ fun HomeScreen(
                     )
             )
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            Text(
-                text = if (debugVisible && debugState != null) {
-                    debugState!!.label
-                } else {
-                    statusText.lowercase()
-                },
-                style = CailinTextStyles.statusMono,
-                color = palette.secondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                    onLongClick = {
-                        debugVisible = !debugVisible
-                        if (debugVisible && debugState == null) {
-                            debugState = orbState
+            Box(
+                modifier = Modifier
+                    .waterGlassPill(highlight = effectiveState != OrbState.STANDBY)
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onOrbTap,
+                        onLongClick = {
+                            debugVisible = !debugVisible
+                            if (debugVisible && debugState == null) {
+                                debugState = orbState
+                            }
                         }
-                    }
+                    )
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = if (debugVisible && debugState != null) {
+                        debugState!!.label
+                    } else {
+                        statusText.lowercase()
+                    },
+                    style = CailinTextStyles.statusMono,
+                    color = if (effectiveState != OrbState.STANDBY) palette.foreground else palette.secondary,
+                    textAlign = TextAlign.Center
                 )
-            )
+            }
         }
 
+        // Bottom Pixel Water-Glass Assistant Dock
         AnimatedVisibility(
-            visible = dashboardEnabled && !debugVisible,
+            visible = !debugVisible,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(tween(260, easing = FastOutSlowInEasing)) +
                 slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 3 },
             exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 3 }
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .liquidGlassSurface(shape = RoundedCornerShape(18.dp))
-            ) {
+            if (dashboardEnabled) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .liquidGlassSurface(shape = RoundedCornerShape(24.dp))
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -363,12 +312,12 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${personalityLabel.lowercase()} · $sessionsToday calls · $memoryCount mem",
+                            text = "${personalityLabel.lowercase()} · $sessionsToday calls · $memoryCount memories",
                             style = CailinTextStyles.statusMono,
                             color = palette.secondary
                         )
                         Text(
-                            text = if (privateMode) "private:on" else "private:off",
+                            text = if (privateMode) "Private: ON" else "Private: OFF",
                             style = CailinTextStyles.statusMono,
                             color = if (privateMode) palette.glowCyan else palette.secondary,
                             modifier = Modifier.clickable { onTogglePrivateMode() }
@@ -380,20 +329,47 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             enabledCmds.forEach { cmd ->
-                                Text(
-                                    text = "> ${cmd.trigger.lowercase()}",
-                                    style = CailinTextStyles.actionMono,
-                                    color = palette.foreground,
+                                Box(
                                     modifier = Modifier
+                                        .waterGlassPill()
                                         .clickable { onRunCommand(cmd) }
-                                        .padding(vertical = 4.dp)
-                                )
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = cmd.trigger,
+                                        style = CailinTextStyles.statusMono,
+                                        color = palette.foreground
+                                    )
+                                }
                             }
                         }
                     }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                        .waterGlassPill()
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Say \"Hey Cailin\" or tap orb",
+                        style = CailinTextStyles.statusMono,
+                        color = palette.secondary,
+                        modifier = Modifier.clickable { onOrbTap() }
+                    )
+                    Text(
+                        text = "Ask",
+                        style = CailinTextStyles.actionMono,
+                        color = palette.accent,
+                        modifier = Modifier.clickable { onOpenWorkspace() }
+                    )
                 }
             }
         }
@@ -403,57 +379,47 @@ fun HomeScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(palette.background)
+                    .padding(14.dp)
+                    .liquidGlassSurface(shape = RoundedCornerShape(22.dp), highlight = true)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(hairline)
-                        .background(palette.divider)
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        OrbState.entries.forEach { st ->
-                            val selected = debugState == st
-                            Text(
-                                text = st.label,
-                                style = CailinTextStyles.statusMono,
-                                color = if (selected) palette.foreground else palette.secondary,
-                                modifier = Modifier.clickable { debugState = st }
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Slider(
-                            value = debugAudio,
-                            onValueChange = { debugAudio = it },
-                            valueRange = 0f..1f,
-                            modifier = Modifier.weight(1f),
-                            colors = SliderDefaults.colors(
-                                thumbColor = palette.foreground,
-                                activeTrackColor = palette.foreground,
-                                inactiveTrackColor = palette.divider
-                            )
-                        )
+                    OrbState.entries.forEach { st ->
+                        val selected = debugState == st
                         Text(
-                            text = if (debugPulse) "pulse:on" else "pulse:off",
+                            text = st.label,
                             style = CailinTextStyles.statusMono,
-                            color = palette.foreground,
-                            modifier = Modifier.clickable { debugPulse = !debugPulse }
+                            color = if (selected) palette.accent else palette.secondary,
+                            modifier = Modifier.clickable { debugState = st }
                         )
                     }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Slider(
+                        value = debugAudio,
+                        onValueChange = { debugAudio = it },
+                        valueRange = 0f..1f,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.accent,
+                            activeTrackColor = palette.accent,
+                            inactiveTrackColor = palette.divider
+                        )
+                    )
+                    Text(
+                        text = if (debugPulse) "pulse:on" else "pulse:off",
+                        style = CailinTextStyles.statusMono,
+                        color = palette.foreground,
+                        modifier = Modifier.clickable { debugPulse = !debugPulse }
+                    )
                 }
             }
         }
@@ -462,56 +428,102 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(palette.background.copy(alpha = 0.86f))
-                    .padding(28.dp),
+                    .background(palette.background.copy(alpha = 0.82f))
+                    .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlassSurface(shape = RoundedCornerShape(20.dp), highlight = true)
+                        .liquidGlassSurface(shape = RoundedCornerShape(28.dp), highlight = true)
                         .padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text(
-                        text = "background listening",
-                        style = CailinTextStyles.statusMono,
-                        color = palette.glowCyan
+                        text = "Background listening",
+                        style = CailinTextStyles.pixelTitle,
+                        color = palette.foreground
                     )
                     Text(
-                        text = "allow unrestricted battery use so wake word keeps working when the screen is off.",
+                        text = "Allow unrestricted battery use so \"Hey Cailin\" wake word stays active reliably even when your screen is off.",
                         style = CailinTextStyles.body,
-                        color = palette.foreground
+                        color = palette.secondary
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(hairline)
-                            .background(palette.divider)
+                            .background(palette.divider.copy(alpha = 0.55f))
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "allow",
-                            style = CailinTextStyles.actionMono,
-                            color = palette.accent,
+                        Box(
                             modifier = Modifier
+                                .weight(1f)
+                                .waterGlassPill(highlight = true)
                                 .clickable(onClick = onAcceptBatteryPrompt)
-                                .padding(vertical = 8.dp)
-                        )
-                        Text(
-                            text = "later",
-                            style = CailinTextStyles.actionMono,
-                            color = palette.secondary,
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Allow", style = CailinTextStyles.actionMono, color = palette.accent)
+                        }
+                        Box(
                             modifier = Modifier
+                                .weight(1f)
+                                .waterGlassPill()
                                 .clickable(onClick = onDismissBatteryPrompt)
-                                .padding(vertical = 8.dp)
-                        )
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Later", style = CailinTextStyles.actionMono, color = palette.secondary)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TopGlassNavChip(
+    label: String,
+    accent: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = LocalCailinPalette.current
+    Text(
+        text = label,
+        style = CailinTextStyles.statusMono,
+        color = if (accent) palette.accent else palette.foreground,
+        modifier = Modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+    )
+}
+
+@Composable
+private fun StatusGlassBadge(
+    text: String,
+    highlight: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = LocalCailinPalette.current
+    Box(
+        modifier = Modifier
+            .waterGlassPill(highlight = highlight)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = text,
+            style = CailinTextStyles.statusMono,
+            color = if (highlight) palette.accent else palette.foreground
+        )
     }
 }

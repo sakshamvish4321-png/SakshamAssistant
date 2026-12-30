@@ -9,7 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Persists OTA Update settings, cached latest manifest, and update/migration history.
+ * Persists OTA Update settings, cached latest manifest, encrypted optional GitHub token,
+ * and update/migration history.
  */
 class UpdateStore(
     context: Context,
@@ -53,6 +54,34 @@ class UpdateStore(
         val clean = url.trim().take(400)
         prefs.edit().putString(KEY_CUSTOM_URL, clean).apply()
         it.copy(customManifestUrl = clean)
+    }
+
+    fun setGithubRepo(repo: String) = updateSettings {
+        val clean = repo.trim()
+            .removePrefix("https://github.com/")
+            .trim('/')
+            .ifBlank { DEFAULT_REPO }
+            .take(120)
+        prefs.edit().putString(KEY_GITHUB_REPO, clean).apply()
+        it.copy(githubRepo = clean)
+    }
+
+    fun setGithubToken(token: String) {
+        val clean = token.trim()
+        if (clean.isEmpty()) {
+            vault.remove(KEY_OTA_GITHUB_TOKEN)
+        } else {
+            vault.putString(KEY_OTA_GITHUB_TOKEN, clean)
+        }
+        updateSettings { it.copy(hasGithubToken = clean.isNotEmpty()) }
+    }
+
+    fun getGithubToken(): String = vault.getString(KEY_OTA_GITHUB_TOKEN, "").trim()
+
+    fun setCheckIntervalHours(hours: Int) = updateSettings {
+        val clamped = hours.coerceIn(6, 168)
+        prefs.edit().putInt(KEY_INTERVAL_HOURS, clamped).apply()
+        it.copy(checkIntervalHours = clamped)
     }
 
     fun recordCheckTimestamp(nowMs: Long = System.currentTimeMillis()) = updateSettings {
@@ -101,7 +130,9 @@ class UpdateStore(
             notificationsEnabled = prefs.getBoolean(KEY_NOTIFS_ENABLED, true),
             sourceType = source,
             customManifestUrl = prefs.getString(KEY_CUSTOM_URL, "").orEmpty(),
-            checkIntervalHours = prefs.getInt(KEY_INTERVAL_HOURS, 12).coerceIn(1, 168),
+            githubRepo = prefs.getString(KEY_GITHUB_REPO, DEFAULT_REPO).orEmpty().ifBlank { DEFAULT_REPO },
+            hasGithubToken = vault.getString(KEY_OTA_GITHUB_TOKEN, "").isNotBlank(),
+            checkIntervalHours = prefs.getInt(KEY_INTERVAL_HOURS, 12).coerceIn(6, 168),
             lastCheckedAtMs = prefs.getLong(KEY_LAST_CHECKED_MS, 0L),
             remindLaterUntilMs = prefs.getLong(KEY_REMIND_LATER_MS, 0L)
         )
@@ -122,16 +153,19 @@ class UpdateStore(
     }.getOrDefault(emptyList())
 
     private companion object {
+        const val DEFAULT_REPO = "sakshamvish4321-png/SakshamAssistant"
         const val PREFS_NAME = "cailin_ota_prefs"
         const val KEY_AUTO_CHECK = "ota_auto_check"
         const val KEY_WIFI_ONLY = "ota_wifi_only"
         const val KEY_NOTIFS_ENABLED = "ota_notifs_enabled"
         const val KEY_SOURCE_TYPE = "ota_source_type"
         const val KEY_CUSTOM_URL = "ota_custom_url"
+        const val KEY_GITHUB_REPO = "ota_github_repo"
         const val KEY_INTERVAL_HOURS = "ota_interval_hours"
         const val KEY_LAST_CHECKED_MS = "ota_last_checked_ms"
         const val KEY_REMIND_LATER_MS = "ota_remind_later_ms"
         const val KEY_CACHED_MANIFEST = "ota_cached_manifest"
         const val KEY_UPDATE_HISTORY = "ota_update_history_json"
+        const val KEY_OTA_GITHUB_TOKEN = "ota_github_pat"
     }
 }

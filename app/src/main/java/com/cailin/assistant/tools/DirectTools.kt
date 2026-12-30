@@ -1031,6 +1031,12 @@ class DirectTools(
         if (digitsOnly.count { it.isDigit() } >= 7 && query.none { it.isLetter() }) {
             return query to digitsOnly
         }
+        val ranked = ContactsHelper.searchContacts(context, query, 5)
+        if (ranked.isNotEmpty()) {
+            val exact = ranked.firstOrNull { it.displayName.equals(query.trim(), ignoreCase = true) }
+            val chosen = exact ?: ranked.first()
+            return chosen.displayName to chosen.phoneNumber
+        }
         return runCatching {
             val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
             val projection = arrayOf(

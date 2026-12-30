@@ -239,7 +239,13 @@ class MultiLlmRouter(
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    return@use fail(LlmProviderType.GEMINI, cleanModel, startedAt, "Gemini HTTP ${resp.code}")
+                    val detail = extractApiError(raw)
+                    return@use fail(
+                        LlmProviderType.GEMINI,
+                        cleanModel,
+                        startedAt,
+                        if (detail.isNotBlank()) "Gemini HTTP ${resp.code}: $detail" else "Gemini HTTP ${resp.code}"
+                    )
                 }
                 val root = JsonParser.parseString(raw).asJsonObject
                 val text = root.getAsJsonArray("candidates")
@@ -328,7 +334,13 @@ class MultiLlmRouter(
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    return@use fail(provider, model, startedAt, "${provider.label} HTTP ${resp.code}")
+                    val detail = extractApiError(raw)
+                    return@use fail(
+                        provider,
+                        model,
+                        startedAt,
+                        if (detail.isNotBlank()) "${provider.label} HTTP ${resp.code}: $detail" else "${provider.label} HTTP ${resp.code}"
+                    )
                 }
                 val root = JsonParser.parseString(raw).asJsonObject
                 val text = root.getAsJsonArray("choices")
@@ -384,7 +396,13 @@ class MultiLlmRouter(
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    return@use fail(LlmProviderType.ANTHROPIC, model, startedAt, "Claude HTTP ${resp.code}")
+                    val detail = extractApiError(raw)
+                    return@use fail(
+                        LlmProviderType.ANTHROPIC,
+                        model,
+                        startedAt,
+                        if (detail.isNotBlank()) "Claude HTTP ${resp.code}: $detail" else "Claude HTTP ${resp.code}"
+                    )
                 }
                 val root = JsonParser.parseString(raw).asJsonObject
                 val text = root.getAsJsonArray("content")
@@ -399,6 +417,18 @@ class MultiLlmRouter(
                 }
             }
         }.getOrElse { fail(LlmProviderType.ANTHROPIC, model, startedAt, it.message ?: "Claude request failed.") }
+    }
+
+    private fun extractApiError(raw: String): String {
+        if (raw.isBlank()) return ""
+        return runCatching {
+            val obj = JsonParser.parseString(raw).asJsonObject
+            val errObj = obj.getAsJsonObject("error")
+            val msg = errObj?.get("message")?.asString
+                ?: obj.get("message")?.asString
+                ?: ""
+            msg.trim().take(160)
+        }.getOrDefault("")
     }
 
     private fun fail(provider: LlmProviderType, model: String, startedAt: Long, error: String) =

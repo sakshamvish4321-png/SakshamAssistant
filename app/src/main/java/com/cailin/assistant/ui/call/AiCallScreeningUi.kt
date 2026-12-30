@@ -59,6 +59,7 @@ import com.cailin.assistant.ui.settings.SectionLabel
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
 import com.cailin.assistant.ui.theme.liquidGlassSurface
+import com.cailin.assistant.ui.theme.waterGlassPill
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -116,19 +117,19 @@ fun AiCallScreeningPanel(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "ai call screening (hindi / hinglish)",
-                        style = CailinTextStyles.statusMono,
+                        text = "cailin calling assistant (hindi / hinglish)",
+                        style = CailinTextStyles.pixelSection,
                         color = palette.accent
                     )
                     Text(
                         text = when {
-                            liveState.isLive -> "live screening active"
+                            liveState.isLive -> "cailin screening live call"
                             liveState.autoAnswerCountdownSec > 0 ->
-                                "ringing · Equal AI in ${liveState.autoAnswerCountdownSec}s"
+                                "ringing · Cailin answering in ${liveState.autoAnswerCountdownSec}s"
                             settings.equalAiAutoAnswerEnabled ->
-                                "equal ai: ${settings.autoAnswerDelaySec}s ring -> auto-answer"
+                                "cailin auto-answer: ${settings.autoAnswerDelaySec}s ring -> answer & talk"
                             settings.phase0TestMode -> "phase 0 test mode active"
-                            settings.enabled -> "screening unknown callers (${settings.forwardingMode.label})"
+                            settings.enabled -> "cailin screening unknown callers (${settings.forwardingMode.label})"
                             else -> "off · contacts & unknown calls ring normally"
                         },
                         style = CailinTextStyles.body,
@@ -651,8 +652,8 @@ private fun SetupAndPhase0Tab(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Equal AI 10s Auto-Answer & Root Call Control
-        SectionLabel("0. equal ai (10s ring -> auto answer & talk)")
+        // Cailin Auto-Answer Calling Assistant & Root Call Control
+        SectionLabel("0. cailin calling assistant (auto-answer & talk)")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -667,7 +668,7 @@ private fun SetupAndPhase0Tab(
                 .padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("equal ai auto-answer mode", style = CailinTextStyles.body, color = palette.foreground)
+            Text("cailin auto-answer calls", style = CailinTextStyles.body, color = palette.foreground)
             Text(
                 text = if (settings.equalAiAutoAnswerEnabled) "on (${settings.autoAnswerDelaySec}s)" else "off",
                 style = CailinTextStyles.actionMono,

@@ -107,7 +107,12 @@ class CailinController private constructor(context: Context) {
     val aiCallScreeningStore = AiCallScreeningStore(appContext, encryptedVault)
     val aiCallScreeningClient = AiCallScreeningClient(appContext, scope, aiCallScreeningStore)
     val accessibilityStateManager = AccessibilityStateManager.get(appContext)
-    val otaUpdateCoordinator = OtaUpdateCoordinator(appContext, scope, encryptedVault)
+    val otaUpdateCoordinator = OtaUpdateCoordinator(
+        context = appContext,
+        scope = scope,
+        vault = encryptedVault,
+        fallbackGithubTokenProvider = { llmProviderStore.getGitHubToken() }
+    )
     @Volatile
     var migrationOutcome: MigrationOutcome = MigrationOutcome(
         previousSchemaVersion = 0,
@@ -214,7 +219,13 @@ class CailinController private constructor(context: Context) {
                 .distinct()
         },
         sensitivityProvider = { wakeWordStore.current().sensitivity },
-        listeningModeProvider = { wakeWordStore.current().listeningMode }
+        listeningModeProvider = { wakeWordStore.current().listeningMode },
+        onUnexpectedStop = {
+            scope.launch {
+                delay(2_000L)
+                ensureWakeWordState()
+            }
+        }
     ) { phrase, capturedPcm ->
         scope.launch {
             handleWakeDetected(phrase, capturedPcm)
@@ -421,12 +432,14 @@ class CailinController private constructor(context: Context) {
     fun startLiveSession(initialPrompt: String? = null) {
         if (!hasMicPermission()) {
             showTransientError("allow microphone permission")
+            ensureWakeWordState()
             return
         }
         val key = apiKeyStore.getKey()
         if (key.isEmpty()) {
             _orbState.value = OrbState.STANDBY
             refreshStatusText()
+            ensureWakeWordState()
             return
         }
 
@@ -715,7 +728,7 @@ class CailinController private constructor(context: Context) {
 
         val label = resolvedName.ifBlank { callerNumber.ifBlank { "Unknown Caller" } }
         val delaySec = cfg.autoAnswerDelaySec.coerceIn(5, 30)
-        DiagnosticLogger.log("EqualAI", "Ring countdown started: ${delaySec}s for $label (saved=$isKnownContact)")
+        DiagnosticLogger.log("CailinCallAssist", "Ring countdown started: ${delaySec}s for $label (saved=$isKnownContact)")
 
         equalAiTimerJob = scope.launch {
             for (secLeft in delaySec downTo 1) {
@@ -736,7 +749,7 @@ class CailinController private constructor(context: Context) {
 
             val key = apiKeyStore.getKey()
             if (key.isBlank()) {
-                DiagnosticLogger.log("EqualAI", "Skipped auto-answer: Gemini API key missing")
+                DiagnosticLogger.log("CailinCallAssist", "Skipped auto-answer: Gemini API key missing")
                 return@launch
             }
 
@@ -757,7 +770,7 @@ class CailinController private constructor(context: Context) {
                 false
             }
             if (!answered) {
-                DiagnosticLogger.log("EqualAI", "Auto-answer failed: ${ans.message}")
+                DiagnosticLogger.log("CailinCallAssist", "Auto-answer failed: ${ans.message}")
                 ensureWakeWordState()
                 return@launch
             }
@@ -765,7 +778,7 @@ class CailinController private constructor(context: Context) {
             // Wait briefly for telecom audio route to enter active call state before opening mic/speaker.
             delay(500L)
             callStateManager.setSpeakerphone(true)
-            equalAiCallSession.start(
+            val started = equalAiCallSession.start(
                 apiKey = key,
                 voiceName = preferences.getVoice(),
                 ownerName = preferences.getUserName(),
@@ -774,6 +787,9 @@ class CailinController private constructor(context: Context) {
                 isKnownContact = isKnownContact,
                 settings = cfg
             )
+            if (!started) {
+                ensureWakeWordState()
+            }
         }
     }
 

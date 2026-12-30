@@ -201,9 +201,6 @@ class CailinForegroundService : Service() {
         fun isRunning(): Boolean = _running.value
 
         fun start(context: Context): Boolean {
-            if (_running.value) {
-                return true
-            }
             val hasMic = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
@@ -211,6 +208,10 @@ class CailinForegroundService : Service() {
             if (!hasMic) {
                 DiagnosticLogger.log("Service", "Skip start: RECORD_AUDIO not granted")
                 return false
+            }
+            if (_running.value) {
+                runCatching { CailinController.get(context).ensureWakeWordState() }
+                return true
             }
             val intent = Intent(context, CailinForegroundService::class.java)
             return runCatching {

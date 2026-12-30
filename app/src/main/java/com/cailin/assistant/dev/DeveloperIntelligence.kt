@@ -3,14 +3,13 @@ package com.cailin.assistant.dev
 import android.util.Base64
 import com.cailin.assistant.ai.MultiLlmRouter
 import com.cailin.assistant.data.LlmProviderStore
+import com.cailin.assistant.engine.CailinHttpClients
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.TimeUnit
 
 data class GitHubRepoSummary(
     val fullName: String,
@@ -35,10 +34,8 @@ class DeveloperIntelligence(
     private val router: MultiLlmRouter,
     private val providerStore: LlmProviderStore
 ) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val http
+        get() = CailinHttpClients.llmRest
 
     suspend fun runCodingAssistant(mode: String, input: String): String {
         val instruction = when (mode.lowercase()) {

@@ -44,14 +44,15 @@ enum class ThemePreset(
     val dividerHex: Long,
     val accentHex: Long
 ) {
+    PIXEL_WATER_GLASS("pixel water glass", true, 0xFF0A111E, 0xFFF4F8FF, 0xFF9FB3C8, 0xFF23344D, 0xFF7DD3FC),
+    LIQUID_SAKURA_CYAN("liquid sakura cyan", true, 0xFF060810, 0xFFF7F9FC, 0xFF94A3B8, 0xFF1E293B, 0xFFFF8FAB),
+    PAPER("pixel light glass", false, 0xFFF2F6FC, 0xFF0F172A, 0xFF52637A, 0xFFCFE0F5, 0xFF0284C7),
     OBSIDIAN("obsidian black", true, 0xFF000000, 0xFFFFFFFF, 0xFF808080, 0xFF262626, 0xFFFFFFFF),
-    PAPER("paper white", false, 0xFFFFFFFF, 0xFF000000, 0xFF808080, 0xFFD9D9D9, 0xFF000000),
     MIDNIGHT("midnight", true, 0xFF070B14, 0xFFEAF2FF, 0xFF7B8CA8, 0xFF1D273B, 0xFF60A5FA),
     EMERALD("emerald", true, 0xFF050F0B, 0xFFECFDF5, 0xFF6FA38D, 0xFF183026, 0xFF34D399),
     AMBER("amber noir", true, 0xFF100B04, 0xFFFEF3C7, 0xFFA68B5B, 0xFF2E2212, 0xFFFBBF24),
     CRIMSON("crimson", true, 0xFF120609, 0xFFFFE4E6, 0xFFA86F7A, 0xFF30161D, 0xFFFB7185),
-    LIQUID_SAKURA_CYAN("liquid sakura cyan", true, 0xFF060810, 0xFFF7F9FC, 0xFF94A3B8, 0xFF1E293B, 0xFFFF8FAB),
-    CUSTOM("custom accent", true, 0xFF000000, 0xFFFFFFFF, 0xFF808080, 0xFF262626, 0xFF38BDF8)
+    CUSTOM("custom accent", true, 0xFF0A111E, 0xFFF4F8FF, 0xFF9FB3C8, 0xFF23344D, 0xFF38BDF8)
 }
 
 enum class OrbStyle(val label: String) {
@@ -88,8 +89,8 @@ data class CustomCommand(
 data class PersonalizationSettings(
     val personalityPreset: PersonalityPreset = PersonalityPreset.WARM_CONFIDENT,
     val customPersonalityPrompt: String = "",
-    val themePreset: ThemePreset = ThemePreset.LIQUID_SAKURA_CYAN,
-    val customAccentHex: String = "#22D3EE",
+    val themePreset: ThemePreset = ThemePreset.PIXEL_WATER_GLASS,
+    val customAccentHex: String = "#7DD3FC",
     val orbStyle: OrbStyle = OrbStyle.CLASSIC,
     val orbColorMode: OrbColorMode = OrbColorMode.REACTIVE,
     val orbSpeedScale: Float = 1.0f,
@@ -134,7 +135,7 @@ class PersonalizationStore(
     fun syncDarkThemeToggle(isDark: Boolean) {
         val currentPreset = _settings.value.themePreset
         if (isDark && currentPreset == ThemePreset.PAPER) {
-            setThemePreset(ThemePreset.OBSIDIAN)
+            setThemePreset(ThemePreset.PIXEL_WATER_GLASS)
         } else if (!isDark && currentPreset != ThemePreset.PAPER) {
             setThemePreset(ThemePreset.PAPER)
         } else {
@@ -242,7 +243,7 @@ class PersonalizationStore(
         ).forEach { vault.remove(it) }
 
         val defaultDark = preferences.isDarkTheme()
-        val defaultPreset = if (defaultDark) ThemePreset.LIQUID_SAKURA_CYAN else ThemePreset.PAPER
+        val defaultPreset = if (defaultDark) ThemePreset.PIXEL_WATER_GLASS else ThemePreset.PAPER
         _settings.value = PersonalizationSettings(themePreset = defaultPreset)
         _commands.value = emptyList()
     }
@@ -266,7 +267,7 @@ class PersonalizationStore(
 
     private fun loadSettings(): PersonalizationSettings {
         val themeName = vault.getString(KEY_THEME_PRESET, "")
-        val fallbackTheme = if (preferences.isDarkTheme()) ThemePreset.LIQUID_SAKURA_CYAN else ThemePreset.PAPER
+        val fallbackTheme = if (preferences.isDarkTheme()) ThemePreset.PIXEL_WATER_GLASS else ThemePreset.PAPER
         val themePreset = ThemePreset.entries.firstOrNull { it.name == themeName } ?: fallbackTheme
 
         val personalityName = vault.getString(KEY_PERSONALITY, PersonalityPreset.WARM_CONFIDENT.name)

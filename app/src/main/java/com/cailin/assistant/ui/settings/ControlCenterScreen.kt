@@ -33,6 +33,7 @@ import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
 import com.cailin.assistant.ui.theme.liquidGlassSurface
+import com.cailin.assistant.ui.theme.waterGlassPill
 import com.cailin.assistant.wake.WakeEngineStatus
 import java.util.Locale
 
@@ -107,23 +108,27 @@ fun ControlCenterScreen(
             .padding(horizontal = 24.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 24.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 18.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("control center", style = CailinTextStyles.statusMono, color = palette.secondary)
-            Text(
-                text = "back",
-                style = CailinTextStyles.actionMono,
-                color = palette.foreground,
+            Text("Control Center", style = CailinTextStyles.pixelTitle, color = palette.foreground)
+            androidx.compose.foundation.layout.Box(
                 modifier = Modifier
+                    .waterGlassPill()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = onBack
                     )
-                    .padding(vertical = 4.dp)
-            )
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Back",
+                    style = CailinTextStyles.actionMono,
+                    color = palette.accent
+                )
+            }
         }
 
         // Live Telemetry Card

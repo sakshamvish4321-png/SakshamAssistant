@@ -242,7 +242,8 @@ class CallScreenActivity : ComponentActivity() {
                     onRunAssistantCommand = { cmd ->
                         actionFeedback = controller.runSilentDuringCallCommand(cmd)
                     },
-                    onBack = { finish() }
+                    onBack = { finish() },
+                    initialDialNumber = prefill
                 )
             }
         }

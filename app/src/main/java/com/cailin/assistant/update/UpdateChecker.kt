@@ -1,7 +1,6 @@
 package com.cailin.assistant.update
 
 import com.cailin.assistant.engine.CailinHttpClients
-import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -17,18 +16,23 @@ data class UpdateCheckOutcome(
 )
 
 /**
- * Checks GitHub Releases API or a configurable HTTPS JSON manifest server.
- * Strictly enforces HTTPS URLs and throttles automatic checks.
+ * Checks GitHub Releases API (public or private with optional PAT) or a configurable
+ * HTTPS JSON manifest server. Strictly enforces HTTPS URLs and throttles automatic checks.
  */
 object UpdateChecker {
 
+    const val DEFAULT_GITHUB_REPO = "sakshamvish4321-png/SakshamAssistant"
     const val DEFAULT_GITHUB_RELEASES_API =
-        "https://api.github.com/repos/sakshamvish4321-png/SakshamAssistant/releases/latest"
+        "https://api.github.com/repos/$DEFAULT_GITHUB_REPO/releases/latest"
 
     private val client
         get() = CailinHttpClients.otaCheck
 
-    private val gson = Gson()
+    fun buildGithubReleasesApiUrl(repo: String): String {
+        val clean = repo.trim().removePrefix("https://github.com/").trim('/')
+            .ifBlank { DEFAULT_GITHUB_REPO }
+        return "https://api.github.com/repos/$clean/releases/latest"
+    }
 
     fun shouldRunAutoCheck(settings: UpdateSettings, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (!settings.autoCheckEnabled) return false
@@ -44,7 +48,8 @@ object UpdateChecker {
     fun checkForUpdate(
         installedVersionCode: Long,
         settings: UpdateSettings,
-        forceManual: Boolean
+        forceManual: Boolean,
+        githubToken: String = ""
     ): UpdateCheckOutcome {
         val now = System.currentTimeMillis()
         if (!forceManual && !shouldRunAutoCheck(settings, now)) {
@@ -55,7 +60,7 @@ object UpdateChecker {
         }
 
         val targetUrl = when (settings.sourceType) {
-            UpdateSourceType.GITHUB_RELEASES -> DEFAULT_GITHUB_RELEASES_API
+            UpdateSourceType.GITHUB_RELEASES -> buildGithubReleasesApiUrl(settings.githubRepo)
             UpdateSourceType.CUSTOM_HTTPS_MANIFEST -> settings.customManifestUrl.trim()
         }
 
@@ -66,10 +71,11 @@ object UpdateChecker {
             )
         }
 
+        val cleanToken = githubToken.trim()
         val manifest = runCatching {
             when (settings.sourceType) {
-                UpdateSourceType.GITHUB_RELEASES -> fetchFromGitHubRelease(targetUrl)
-                UpdateSourceType.CUSTOM_HTTPS_MANIFEST -> fetchJsonManifest(targetUrl)
+                UpdateSourceType.GITHUB_RELEASES -> fetchFromGitHubRelease(targetUrl, cleanToken)
+                UpdateSourceType.CUSTOM_HTTPS_MANIFEST -> fetchJsonManifest(targetUrl, cleanToken)
             }
         }.getOrElse { err ->
             return UpdateCheckOutcome(
@@ -81,7 +87,7 @@ object UpdateChecker {
         if (manifest == null) {
             return UpdateCheckOutcome(
                 ok = false,
-                error = "No valid APK update manifest found."
+                error = "No valid APK release found in this repository."
             )
         }
 
@@ -102,46 +108,102 @@ object UpdateChecker {
         )
     }
 
-    private fun fetchJsonManifest(url: String): UpdateManifest? {
-        val body = httpGetString(url) ?: return null
+    private fun fetchJsonManifest(
+        url: String,
+        token: String = "",
+        acceptOctetStream: Boolean = false
+    ): UpdateManifest? {
+        val body = httpGetString(url, token, acceptOctetStream) ?: return null
         return parseManifestJson(body, url)
     }
 
-    private fun fetchFromGitHubRelease(apiUrl: String): UpdateManifest? {
-        val body = httpGetString(apiUrl) ?: return null
+    internal fun parseGitHubReleaseJson(
+        body: String,
+        apiUrl: String,
+        fetchAssetText: (assetUrl: String, isApiAsset: Boolean) -> String? = { _, _ -> null },
+        preferApiAssets: Boolean = false
+    ): UpdateManifest? {
         val root = JsonParser.parseString(body).asJsonObject
         val assets = root.getAsJsonArray("assets") ?: JsonArray()
 
-        // Prefer dedicated update-manifest.json attached to the GitHub Release.
-        var manifestAssetUrl = ""
-        var apkUrl = ""
+        var manifestBrowserUrl = ""
+        var manifestApiUrl = ""
+        var apkBrowserUrl = ""
+        var apkApiUrl = ""
         var apkSize = 0L
-        var shaAssetUrl = ""
+        var apkDigestSha = ""
+        var shaBrowserUrl = ""
+        var shaApiUrl = ""
 
         for (elem in assets) {
             val obj = elem.asJsonObject
             val name = obj.get("name")?.asString.orEmpty()
             val dlUrl = obj.get("browser_download_url")?.asString.orEmpty()
-            if (!isHttpsUrl(dlUrl)) continue
+            val assetApi = obj.get("url")?.asString.orEmpty()
+            val digestRaw = if (obj.has("digest") && !obj.get("digest").isJsonNull) {
+                obj.get("digest").asString.orEmpty()
+            } else ""
+            val shaFromDigest = digestRaw.removePrefix("sha256:").trim()
+                .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' } }
+                .orEmpty()
+
+            if (!isHttpsUrl(dlUrl) && !isHttpsUrl(assetApi)) continue
             when {
-                name.equals("update-manifest.json", ignoreCase = true) -> manifestAssetUrl = dlUrl
-                name.endsWith(".apk", ignoreCase = true) -> {
-                    apkUrl = dlUrl
-                    apkSize = obj.get("size")?.asLong ?: 0L
+                name.equals("update-manifest.json", ignoreCase = true) -> {
+                    manifestBrowserUrl = dlUrl
+                    manifestApiUrl = assetApi
                 }
-                name.endsWith(".sha256", ignoreCase = true) -> shaAssetUrl = dlUrl
+                name.endsWith(".apk", ignoreCase = true) -> {
+                    apkBrowserUrl = dlUrl
+                    apkApiUrl = assetApi
+                    apkSize = obj.get("size")?.asLong ?: 0L
+                    if (shaFromDigest.isNotBlank()) apkDigestSha = shaFromDigest
+                }
+                name.endsWith(".sha256", ignoreCase = true) -> {
+                    shaBrowserUrl = dlUrl
+                    shaApiUrl = assetApi
+                }
             }
         }
 
-        if (manifestAssetUrl.isNotBlank()) {
-            fetchJsonManifest(manifestAssetUrl)?.let { return it }
-        }
-        if (apkUrl.isBlank()) return null
-
-        val shaHex = if (shaAssetUrl.isNotBlank()) {
-            httpGetString(shaAssetUrl)?.trim()?.split(Regex("\\s+"))?.firstOrNull().orEmpty()
+        val manifestTarget = if (preferApiAssets && isHttpsUrl(manifestApiUrl)) {
+            manifestApiUrl to true
         } else {
-            ""
+            manifestBrowserUrl.ifBlank { manifestApiUrl } to (manifestBrowserUrl.isBlank() && isHttpsUrl(manifestApiUrl))
+        }
+
+        if (manifestTarget.first.isNotBlank()) {
+            val manifestBody = runCatching {
+                fetchAssetText(manifestTarget.first, manifestTarget.second)
+            }.getOrNull()
+            val parsed = manifestBody?.let { parseManifestJson(it, apiUrl) }
+            if (parsed != null) {
+                val resolvedSha = parsed.sha256.ifBlank { apkDigestSha }
+                return parsed.copy(
+                    sha256 = resolvedSha,
+                    apkAssetApiUrl = apkApiUrl.ifBlank { parsed.apkAssetApiUrl }
+                )
+            }
+        }
+
+        val resolvedApkUrl = apkBrowserUrl.ifBlank { apkApiUrl }
+        if (resolvedApkUrl.isBlank()) return null
+
+        val shaTarget = if (preferApiAssets && isHttpsUrl(shaApiUrl)) {
+            shaApiUrl to true
+        } else {
+            shaBrowserUrl.ifBlank { shaApiUrl } to (shaBrowserUrl.isBlank() && isHttpsUrl(shaApiUrl))
+        }
+        val shaHex = apkDigestSha.ifBlank {
+            if (shaTarget.first.isNotBlank()) {
+                runCatching {
+                    fetchAssetText(shaTarget.first, shaTarget.second)
+                        ?.trim()
+                        ?.split(Regex("\\s+"))
+                        ?.firstOrNull()
+                        .orEmpty()
+                }.getOrDefault("")
+            } else ""
         }
 
         val tagName = root.get("tag_name")?.asString.orEmpty().trim()
@@ -154,7 +216,7 @@ object UpdateChecker {
             latestVersionName = tagName.removePrefix("v").ifBlank { "unknown" },
             latestVersionCode = parsedCode,
             minSupportedVersionCode = 1L,
-            apkUrl = apkUrl,
+            apkUrl = resolvedApkUrl,
             sha256 = shaHex,
             sizeBytes = apkSize,
             releaseNotes = releaseNotes,
@@ -162,7 +224,20 @@ object UpdateChecker {
             bugFixes = parseBulletSection(releaseNotes, listOf("fix", "bug")),
             releaseDate = publishedAt,
             mandatory = releaseNotes.contains("[mandatory]", ignoreCase = true),
-            sourceUrl = apiUrl
+            sourceUrl = apiUrl,
+            apkAssetApiUrl = apkApiUrl
+        )
+    }
+
+    private fun fetchFromGitHubRelease(apiUrl: String, githubToken: String): UpdateManifest? {
+        val body = httpGetString(apiUrl, githubToken, acceptOctetStream = false) ?: return null
+        return parseGitHubReleaseJson(
+            body = body,
+            apiUrl = apiUrl,
+            preferApiAssets = githubToken.isNotBlank(),
+            fetchAssetText = { assetUrl, isApiAsset ->
+                httpGetString(assetUrl, githubToken, acceptOctetStream = isApiAsset)
+            }
         )
     }
 
@@ -189,20 +264,38 @@ object UpdateChecker {
                 bugFixes = obj.strList("bugFixes"),
                 releaseDate = obj.str("releaseDate"),
                 mandatory = obj.boolVal("mandatory"),
-                sourceUrl = sourceUrl
+                sourceUrl = sourceUrl,
+                apkAssetApiUrl = obj.str("apkAssetApiUrl")
             )
         }.getOrNull()
     }
 
-    private fun httpGetString(url: String): String? {
-        val req = Request.Builder()
+    private fun httpGetString(
+        url: String,
+        token: String = "",
+        acceptOctetStream: Boolean = false
+    ): String? {
+        val builder = Request.Builder()
             .url(url)
-            .header("Accept", "application/vnd.github+json, application/json, text/plain")
+            .header(
+                "Accept",
+                if (acceptOctetStream) "application/octet-stream"
+                else "application/vnd.github+json, application/json, text/plain"
+            )
             .header("User-Agent", "Cailin-Android-Updater")
-            .build()
-        client.newCall(req).execute().use { resp ->
+
+        if (token.isNotBlank() && (url.contains("github.com") || url.contains("githubusercontent.com"))) {
+            builder.header("Authorization", "Bearer $token")
+        }
+
+        client.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw IllegalStateException("HTTP ${resp.code} from update server")
+                val hint = when (resp.code) {
+                    404 -> "Release not found or repo is private (HTTP 404). Make repo public or add a GitHub Token in Update Settings."
+                    401, 403 -> "GitHub auth or rate limit error (HTTP ${resp.code}). Check GitHub Token in Update Settings."
+                    else -> "HTTP ${resp.code} from update server"
+                }
+                throw IllegalStateException(hint)
             }
             return resp.body?.string()
         }

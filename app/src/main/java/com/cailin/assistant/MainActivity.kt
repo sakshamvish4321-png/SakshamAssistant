@@ -80,6 +80,7 @@ class MainActivity : FragmentActivity() {
     private var openWorkspaceFromShare = mutableStateOf(false)
     private var lockscreenAssistActiveState = mutableStateOf(false)
     private var openUpdateCenterFromNotif = mutableStateOf(false)
+    private var canRequestPackageInstallsState = mutableStateOf(false)
 
     private val defaultDialerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -166,6 +167,7 @@ class MainActivity : FragmentActivity() {
         )
         requestInitialPermissionsIfNeeded()
         hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)
+        canRequestPackageInstallsState.value = InPlaceApkInstaller.canRequestPackageInstalls(this)
         handleShareIntent(intent)
         handleLockscreenAssistIntent(intent)
         handleUpdateNotificationIntent(intent)
@@ -226,6 +228,7 @@ class MainActivity : FragmentActivity() {
             val installSessionStatus by InPlaceApkInstaller.installStatus.collectAsState()
             val lastUpdateError by controller.otaUpdateCoordinator.lastCheckError.collectAsState()
             val updateHistory by controller.otaUpdateCoordinator.store.history.collectAsState()
+            val canRequestPackageInstalls by canRequestPackageInstallsState
 
             var screen by remember { mutableStateOf(AppScreen.HOME) }
             var openControlCenterDirect by remember { mutableStateOf(false) }
@@ -638,7 +641,7 @@ class MainActivity : FragmentActivity() {
                                     installSessionStatus = installSessionStatus,
                                     lastUpdateError = lastUpdateError,
                                     downloadDirectoryPath = controller.otaUpdateCoordinator.downloadManager.getDownloadDirectory().absolutePath,
-                                    canRequestPackageInstalls = InPlaceApkInstaller.canRequestPackageInstalls(this@MainActivity),
+                                    canRequestPackageInstalls = canRequestPackageInstalls,
                                     updateHistory = updateHistory,
                                     migrationOutcome = controller.migrationOutcome,
                                     onCheckUpdates = { controller.otaUpdateCoordinator.checkForUpdates(manual = true) },
@@ -657,6 +660,10 @@ class MainActivity : FragmentActivity() {
                                     onToggleUpdateNotifications = { controller.otaUpdateCoordinator.store.setNotificationsEnabled(it) },
                                     onSelectUpdateSourceType = { controller.otaUpdateCoordinator.store.setSourceType(it) },
                                     onSaveCustomUpdateUrl = { controller.otaUpdateCoordinator.store.setCustomManifestUrl(it) },
+                                    onSetUpdateCheckIntervalHours = { controller.otaUpdateCoordinator.setCheckIntervalHours(it) },
+                                    onSaveUpdateGithubRepo = { controller.otaUpdateCoordinator.store.setGithubRepo(it) },
+                                    onSaveUpdateGithubToken = { controller.otaUpdateCoordinator.store.setGithubToken(it) },
+                                    onClearUpdateDownloadCache = { controller.otaUpdateCoordinator.clearDownloadCache() },
                                     wakeWordConfig = wakeWordConfig,
                                     wakeEngineStatus = wakeStatus,
                                     orbState = orbState,
@@ -865,6 +872,12 @@ class MainActivity : FragmentActivity() {
         controller.accessibilityStateManager.refreshAccessibilityStatus("activity_resume")
         controller.callStateManager.refreshPermissionsAndRegisterTelephony()
         hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)
+        canRequestPackageInstallsState.value = InPlaceApkInstaller.canRequestPackageInstalls(this)
+        controller.otaUpdateCoordinator.refreshInstalledInfo()
+        if (controller.preferences.isWakeWordEnabled() && hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            CailinForegroundService.start(this)
+        }
+        controller.ensureWakeWordState()
         val sec = controller.securityStore.current()
         if (!biometricInFlight &&
             sec.biometricLockEnabled &&

@@ -20,7 +20,8 @@ data class UpdateManifest(
     val bugFixes: List<String> = emptyList(),
     val releaseDate: String = "",
     val mandatory: Boolean = false,
-    val sourceUrl: String = ""
+    val sourceUrl: String = "",
+    val apkAssetApiUrl: String = ""
 ) {
     fun formattedSize(): String {
         if (sizeBytes <= 0L) return "unknown"
@@ -42,6 +43,8 @@ data class UpdateSettings(
     val notificationsEnabled: Boolean = true,
     val sourceType: UpdateSourceType = UpdateSourceType.GITHUB_RELEASES,
     val customManifestUrl: String = "",
+    val githubRepo: String = "sakshamvish4321-png/SakshamAssistant",
+    val hasGithubToken: Boolean = false,
     val checkIntervalHours: Int = 12,
     val lastCheckedAtMs: Long = 0L,
     val remindLaterUntilMs: Long = 0L

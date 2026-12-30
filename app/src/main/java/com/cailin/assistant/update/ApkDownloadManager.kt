@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import android.os.StatFs
 import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.engine.CailinHttpClients
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,9 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Secure resumable HTTPS APK downloader:
  * - Enforces HTTPS URLs
+ * - Supports both public GitHub downloads and authenticated GitHub API asset downloads
  * - Respects Wi-Fi-only preference
  * - Checks available storage before downloading
- * - Supports Pause / Resume via HTTP Range requests
+ * - Supports Pause / Resume via HTTP Range requests without CancellationException races
  * - Verifies SHA-256 checksum & APK signing certificate before marking READY_TO_INSTALL
  */
 class ApkDownloadManager(
@@ -40,7 +42,7 @@ class ApkDownloadManager(
 
     private var downloadJob: Job? = null
     private val pauseRequested = AtomicBoolean(false)
-    private var activeManifest: UpdateManifest? = null
+    private val cancelRequested = AtomicBoolean(false)
 
     fun getDownloadDirectory(): File {
         val dir = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "cailin_updates")
@@ -70,8 +72,46 @@ class ApkDownloadManager(
         return available >= required
     }
 
-    fun startOrResume(manifest: UpdateManifest, wifiOnly: Boolean) {
-        if (!UpdateChecker.isHttpsUrl(manifest.apkUrl)) {
+    fun inspectCachedApk(manifest: UpdateManifest): Boolean {
+        val finalFile = getVerifiedApkFile(manifest)
+        if (!finalFile.exists()) return false
+        val check = ApkSecurityVerifier.verifyApkFile(appContext, finalFile, manifest)
+        return if (check.ok) {
+            _state.value = UpdateDownloadState(
+                status = UpdateTransferStatus.READY_TO_INSTALL,
+                progressPercent = 100,
+                downloadedBytes = finalFile.length(),
+                totalBytes = finalFile.length(),
+                downloadedFilePath = finalFile.absolutePath,
+                message = "Verified APK ready to install"
+            )
+            true
+        } else {
+            finalFile.delete()
+            false
+        }
+    }
+
+    fun cleanupCache() {
+        runCatching {
+            getDownloadDirectory().listFiles()?.forEach { it.delete() }
+        }
+        val cur = _state.value
+        if (cur.status == UpdateTransferStatus.READY_TO_INSTALL ||
+            cur.status == UpdateTransferStatus.PAUSED ||
+            cur.status == UpdateTransferStatus.FAILED
+        ) {
+            _state.value = UpdateDownloadState()
+        }
+    }
+
+    fun startOrResume(manifest: UpdateManifest, wifiOnly: Boolean, githubToken: String = "") {
+        val cleanToken = githubToken.trim()
+        val useApiAsset = cleanToken.isNotBlank() &&
+            UpdateChecker.isHttpsUrl(manifest.apkAssetApiUrl)
+        val downloadUrl = if (useApiAsset) manifest.apkAssetApiUrl else manifest.apkUrl
+
+        if (!UpdateChecker.isHttpsUrl(downloadUrl)) {
             _state.value = UpdateDownloadState(
                 status = UpdateTransferStatus.FAILED,
                 error = "Blocked non-HTTPS download URL."
@@ -100,29 +140,14 @@ class ApkDownloadManager(
             return
         }
 
-        val finalFile = getVerifiedApkFile(manifest)
-        if (finalFile.exists()) {
-            val preCheck = ApkSecurityVerifier.verifyApkFile(appContext, finalFile, manifest)
-            if (preCheck.ok) {
-                _state.value = UpdateDownloadState(
-                    status = UpdateTransferStatus.READY_TO_INSTALL,
-                    progressPercent = 100,
-                    downloadedBytes = finalFile.length(),
-                    totalBytes = finalFile.length(),
-                    downloadedFilePath = finalFile.absolutePath,
-                    message = "Verified APK ready to install"
-                )
-                return
-            } else {
-                finalFile.delete()
-            }
-        }
+        if (inspectCachedApk(manifest)) return
 
-        activeManifest = manifest
         pauseRequested.set(false)
+        cancelRequested.set(false)
         downloadJob?.cancel()
 
         downloadJob = scope.launch(Dispatchers.IO) {
+            val finalFile = getVerifiedApkFile(manifest)
             val partFile = getPartialApkFile(manifest)
             var existingBytes = if (partFile.exists()) partFile.length() else 0L
 
@@ -136,17 +161,30 @@ class ApkDownloadManager(
                 message = if (existingBytes > 0L) "Resuming download..." else "Connecting..."
             )
 
-            runCatching {
+            try {
                 val reqBuilder = Request.Builder()
-                    .url(manifest.apkUrl)
+                    .url(downloadUrl)
                     .header("User-Agent", "Cailin-Android-Updater")
+                if (useApiAsset) {
+                    reqBuilder.header("Accept", "application/octet-stream")
+                    reqBuilder.header("Authorization", "Bearer $cleanToken")
+                } else if (cleanToken.isNotBlank() &&
+                    (downloadUrl.contains("github.com") || downloadUrl.contains("githubusercontent.com"))
+                ) {
+                    reqBuilder.header("Authorization", "Bearer $cleanToken")
+                }
                 if (existingBytes > 0L) {
                     reqBuilder.header("Range", "bytes=$existingBytes-")
                 }
 
                 client.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful && resp.code != 416) {
-                        throw IllegalStateException("Download failed (HTTP ${resp.code})")
+                        val hint = when (resp.code) {
+                            404 -> "Download failed (HTTP 404). Private repos require a GitHub Token in Update Settings."
+                            401, 403 -> "Download unauthorized (HTTP ${resp.code}). Verify GitHub Token permissions."
+                            else -> "Download failed (HTTP ${resp.code})"
+                        }
+                        throw IllegalStateException(hint)
                     }
 
                     val appendMode = resp.code == 206 && existingBytes > 0L
@@ -174,7 +212,7 @@ class ApkDownloadManager(
 
                     body.byteStream().use { input ->
                         FileOutputStream(partFile, appendMode).use { output ->
-                            while (isActive && !pauseRequested.get()) {
+                            while (isActive && !pauseRequested.get() && !cancelRequested.get()) {
                                 val read = input.read(buf)
                                 if (read <= 0) break
                                 output.write(buf, 0, read)
@@ -195,6 +233,12 @@ class ApkDownloadManager(
                                 }
                             }
                         }
+                    }
+
+                    if (cancelRequested.get()) {
+                        partFile.delete()
+                        _state.value = UpdateDownloadState()
+                        return@launch
                     }
 
                     if (pauseRequested.get()) {
@@ -246,8 +290,26 @@ class ApkDownloadManager(
                         message = "SHA-256 & signature verified"
                     )
                 }
-            }.onFailure { err ->
-                if (!pauseRequested.get()) {
+            } catch (ce: CancellationException) {
+                if (cancelRequested.get()) {
+                    partFile.delete()
+                    _state.value = UpdateDownloadState()
+                } else if (pauseRequested.get()) {
+                    val curBytes = if (partFile.exists()) partFile.length() else existingBytes
+                    val pct = if (manifest.sizeBytes > 0L) {
+                        ((curBytes * 100L) / manifest.sizeBytes).toInt().coerceIn(0, 99)
+                    } else _state.value.progressPercent
+                    _state.value = UpdateDownloadState(
+                        status = UpdateTransferStatus.PAUSED,
+                        progressPercent = pct,
+                        downloadedBytes = curBytes,
+                        totalBytes = manifest.sizeBytes,
+                        message = "Download paused at $pct%"
+                    )
+                }
+                throw ce
+            } catch (err: Throwable) {
+                if (!pauseRequested.get() && !cancelRequested.get()) {
                     DiagnosticLogger.log("OTA", "Download error: ${err.message}")
                     _state.value = UpdateDownloadState(
                         status = UpdateTransferStatus.FAILED,
@@ -273,12 +335,16 @@ class ApkDownloadManager(
     }
 
     fun cancelAndClearCache() {
+        cancelRequested.set(true)
         pauseRequested.set(true)
-        downloadJob?.cancel()
-        runCatching {
-            getDownloadDirectory().listFiles()?.forEach { it.delete() }
+        val job = downloadJob
+        downloadJob = null
+        scope.launch(Dispatchers.IO) {
+            job?.cancel()
+            runCatching { job?.join() }
+            cleanupCache()
+            _state.value = UpdateDownloadState()
         }
-        _state.value = UpdateDownloadState()
     }
 
     fun updateTransferStatus(status: UpdateTransferStatus, message: String = "", error: String = "") {

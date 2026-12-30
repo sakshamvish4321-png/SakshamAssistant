@@ -232,7 +232,7 @@ class AiCallScreeningClient(
             cur.copy(
                 callerLabel = callerLabel.ifBlank { "Incoming Call" },
                 autoAnswerCountdownSec = secondsRemaining,
-                connectionStatus = "ringing · Equal AI in ${secondsRemaining}s"
+                connectionStatus = "ringing · Cailin answering in ${secondsRemaining}s"
             )
         } else {
             cur.copy(

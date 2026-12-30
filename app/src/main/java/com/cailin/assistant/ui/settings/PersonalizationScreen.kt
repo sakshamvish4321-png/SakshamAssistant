@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +45,8 @@ import com.cailin.assistant.data.PersonalityPreset
 import com.cailin.assistant.data.ThemePreset
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.liquidGlassSurface
+import com.cailin.assistant.ui.theme.waterGlassPill
 
 private val LANGUAGE_OPTIONS = listOf(
     "auto", "english", "hindi", "hinglish", "spanish", "french", "german", "japanese", "arabic"
@@ -422,10 +427,10 @@ fun PersonalizationScreen(
 internal fun SectionLabel(text: String) {
     val palette = LocalCailinPalette.current
     Text(
-        text = text,
-        style = CailinTextStyles.statusMono,
-        color = palette.secondary,
-        modifier = Modifier.padding(top = 16.dp, bottom = 10.dp)
+        text = text.replaceFirstChar { it.uppercase() },
+        style = CailinTextStyles.pixelSection,
+        color = palette.accent,
+        modifier = Modifier.padding(top = 18.dp, bottom = 10.dp)
     )
 }
 
@@ -437,7 +442,7 @@ internal fun Hairline(hairline: androidx.compose.ui.unit.Dp) {
             .fillMaxWidth()
             .padding(top = 14.dp)
             .height(hairline)
-            .background(palette.divider)
+            .background(palette.divider.copy(alpha = 0.55f))
     )
 }
 
@@ -452,15 +457,26 @@ internal fun ToggleLine(label: String, value: Boolean, onToggle: () -> Unit) {
                 indication = null,
                 onClick = onToggle
             )
-            .padding(vertical = 12.dp),
+            .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, style = CailinTextStyles.body, color = palette.foreground)
         Text(
-            text = if (value) "on" else "off",
-            style = CailinTextStyles.statusMono,
-            color = if (value) palette.accent else palette.secondary
+            text = label,
+            style = CailinTextStyles.body,
+            color = palette.foreground,
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
+        )
+        Switch(
+            checked = value,
+            onCheckedChange = { onToggle() },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = palette.background,
+                checkedTrackColor = palette.accent,
+                uncheckedThumbColor = palette.secondary,
+                uncheckedTrackColor = palette.divider.copy(alpha = 0.45f),
+                uncheckedBorderColor = palette.divider
+            )
         )
     }
 }
@@ -472,21 +488,22 @@ internal fun MinimalInputField(
     placeholder: String
 ) {
     val palette = LocalCailinPalette.current
-    val hairline = with(LocalDensity.current) { 1.toDp() }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            if (value.isEmpty()) {
-                Text(placeholder, style = CailinTextStyles.body, color = palette.secondary)
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                textStyle = CailinTextStyles.body.copy(color = palette.foreground),
-                cursorBrush = SolidColor(palette.accent),
-                modifier = Modifier.fillMaxWidth()
-            )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(shape = RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 13.dp)
+    ) {
+        if (value.isEmpty()) {
+            Text(placeholder, style = CailinTextStyles.body, color = palette.secondary.copy(alpha = 0.85f))
         }
-        Box(modifier = Modifier.fillMaxWidth().height(hairline).background(palette.divider))
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            textStyle = CailinTextStyles.body.copy(color = palette.foreground),
+            cursorBrush = SolidColor(palette.accent),
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -497,34 +514,26 @@ internal fun ChipSelectorRow(
     onSelect: (String) -> Unit
 ) {
     val palette = LocalCailinPalette.current
-    val hairline = with(LocalDensity.current) { 1.toDp() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         options.forEach { option ->
             val isSelected = option.equals(selected, ignoreCase = true)
-            Column(
+            Box(
                 modifier = Modifier
+                    .waterGlassPill(highlight = isSelected)
                     .clickable { onSelect(option) }
-                    .padding(vertical = 6.dp, horizontal = 4.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = option,
                     style = CailinTextStyles.statusMono,
                     color = if (isSelected) palette.accent else palette.secondary
                 )
-                if (isSelected) {
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(hairline)
-                            .background(palette.accent)
-                    )
-                }
             }
         }
     }

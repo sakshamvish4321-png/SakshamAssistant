@@ -34,6 +34,8 @@ import com.cailin.assistant.data.WakeWordConfig
 import com.cailin.assistant.data.WakeWordEntry
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
+import com.cailin.assistant.ui.theme.liquidGlassSurface
+import com.cailin.assistant.ui.theme.waterGlassPill
 import com.cailin.assistant.wake.WakeEngineStatus
 import java.util.Locale
 
@@ -94,16 +96,14 @@ fun WakeWordManagerScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 20.dp, bottom = 24.dp),
+                .padding(top = 18.dp, bottom = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("wake word manager", style = CailinTextStyles.statusMono, color = palette.secondary)
-            Text(
-                text = "back",
-                style = CailinTextStyles.actionMono,
-                color = palette.foreground,
+            Text("Wake Word Manager", style = CailinTextStyles.pixelTitle, color = palette.foreground)
+            Box(
                 modifier = Modifier
+                    .waterGlassPill()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -112,16 +112,22 @@ fun WakeWordManagerScreen(
                             onBack()
                         }
                     )
-                    .padding(vertical = 4.dp)
-            )
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Back",
+                    style = CailinTextStyles.actionMono,
+                    color = palette.accent
+                )
+            }
         }
 
         // Status Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(hairline, palette.divider, RoundedCornerShape(12.dp))
-                .padding(14.dp),
+                .liquidGlassSurface(shape = RoundedCornerShape(22.dp), highlight = engineStatus.running)
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -364,13 +370,8 @@ private fun WakeWordCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .border(
-                width = hairline,
-                color = if (entry.isDefault) palette.accent else palette.divider,
-                shape = RoundedCornerShape(12.dp)
-            )
-            .background(palette.background)
-            .padding(14.dp),
+            .liquidGlassSurface(shape = RoundedCornerShape(20.dp), highlight = entry.isDefault)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (isEditing) {

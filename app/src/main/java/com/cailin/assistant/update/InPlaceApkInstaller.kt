@@ -139,6 +139,10 @@ object InPlaceApkInstaller {
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {
+                runCatching {
+                    val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "cailin_updates")
+                    dir.listFiles()?.forEach { it.delete() }
+                }
                 _installStatus.value = InstallSessionStatus(
                     state = "success",
                     message = "Update installed successfully."
