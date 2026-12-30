@@ -199,7 +199,7 @@ class LiveVoiceSession(
             privateMode = isPrivate
         )
         val selectedModel = CailinConstants.normalizeGeminiLiveModel(liveModelProvider())
-        val silenceMs = if (voicePolicyProvider() == VoiceEnginePolicy.FAST_LIVE) 200 else 320
+        val silenceMs = if (voicePolicyProvider() == VoiceEnginePolicy.FAST_LIVE) 150 else 220
         val setupPayload = LiveProtocol.buildSetupPayload(
             voiceName = voiceName,
             systemInstruction = systemInstruction,
@@ -385,6 +385,18 @@ class LiveVoiceSession(
             i += 4
         }
         return false
+    }
+
+    fun isActive(): Boolean = active.get()
+
+    fun sendUserPrompt(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty() || !active.get()) return false
+        if (setupReady.get()) {
+            return client?.sendJson(LiveProtocol.buildUserTextTurn(clean)) ?: false
+        }
+        pendingInitialPrompt.set(clean)
+        return true
     }
 
     fun requestStop() {

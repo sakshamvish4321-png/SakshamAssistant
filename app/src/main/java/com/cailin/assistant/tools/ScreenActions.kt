@@ -76,6 +76,21 @@ class ScreenActions(
         return snap.toJson(screenChanged = false)
     }
 
+    fun readScreen(mode: String = "summary"): JsonObject {
+        val (_, connErr) = requireConnectedService()
+        if (connErr != null) return connErr
+
+        val reading = inspector.readScreenFast(mode = mode, allowOcrFallback = true)
+        if (!reading.ok) {
+            return when (reading.error) {
+                "blocked_app" -> errorResult("blocked_app", "Tell the user to read banking/payment/auth apps themselves.")
+                "accessibility_off" -> errorResult("accessibility_off", "Turn on Cailin in Accessibility settings to read the screen.")
+                else -> errorResult("read_failed", "Could not read screen right now.")
+            }
+        }
+        return reading.toJson()
+    }
+
     fun tap(
         number: Int,
         label: String,

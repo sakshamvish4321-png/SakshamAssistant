@@ -61,6 +61,9 @@ fun WakeWordManagerScreen(
     onSetLanguage: (String) -> Unit,
     onSetListeningMode: (WakeListeningMode) -> Unit,
     onToggleActivationSound: (Boolean) -> Unit,
+    onToggleAutoRestartAfterWake: (Boolean) -> Unit = {},
+    hasOverlayPermission: Boolean = false,
+    onOpenOverlaySettings: () -> Unit = {},
     onStartLiveTest: (
         phrases: List<String>,
         onHeard: (String) -> Unit,
@@ -166,6 +169,21 @@ fun WakeWordManagerScreen(
             value = config.playActivationSound,
             onToggle = { onToggleActivationSound(!config.playActivationSound) }
         )
+        ToggleLine(
+            label = "auto-restart after wake",
+            value = config.autoRestartAfterWake,
+            onToggle = { onToggleAutoRestartAfterWake(!config.autoRestartAfterWake) }
+        )
+        if (!hasOverlayPermission) {
+            Text(
+                text = "enable floating gemini-style wake sheet over other apps ->",
+                style = CailinTextStyles.actionMono,
+                color = palette.accent,
+                modifier = Modifier
+                    .padding(vertical = 8.dp)
+                    .clickable { onOpenOverlaySettings() }
+            )
+        }
         Hairline(hairline)
 
         // Sensitivity, Language, Listening Mode
@@ -276,8 +294,14 @@ fun WakeWordManagerScreen(
         }
         Hairline(hairline)
 
-        // Add New Wake Word
+        // Add New Wake Word + Gemini/Hinglish Presets
         SectionLabel("add custom wake word")
+        ChipSelectorRow(
+            options = listOf("ok cailin", "hey gemini", "ok gemini", "suno cailin", "cailin"),
+            selected = "",
+            onSelect = { preset -> onAddWakeWord(preset, config.language) }
+        )
+        Spacer(modifier = Modifier.height(8.dp))
         MinimalInputField(
             value = newPhrase,
             onValueChange = { newPhrase = it },

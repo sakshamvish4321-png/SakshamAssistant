@@ -42,6 +42,7 @@ import kotlin.math.roundToInt
 fun VoiceMatchScreen(
     hasVoicePrint: Boolean,
     voiceMatchEnabled: Boolean,
+    wakeGuardEnabled: Boolean = false,
     threshold: Float = 0.68f,
     hasMicPermission: () -> Boolean,
     onRequestMicPermission: () -> Unit,
@@ -51,6 +52,7 @@ fun VoiceMatchScreen(
     onEnrollSamples: (List<ByteArray>) -> Boolean,
     onTestMatch: (ByteArray) -> VoiceMatchResult,
     onToggleEnabled: (Boolean) -> Unit,
+    onToggleWakeGuard: (Boolean) -> Unit = {},
     onChangeThreshold: (Float) -> Unit = {},
     onClearVoicePrint: () -> Unit,
     onBack: () -> Unit
@@ -145,6 +147,47 @@ fun VoiceMatchScreen(
                 .background(palette.divider)
         )
 
+        // Gemini-style speaker-only wake guard row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !busy && hasVoicePrint) {
+                    onToggleWakeGuard(!wakeGuardEnabled)
+                }
+                .padding(vertical = 22.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "speaker-only wake word",
+                    style = CailinTextStyles.rowTitle,
+                    color = if (hasVoicePrint) palette.foreground else palette.secondary
+                )
+                Text(
+                    text = "only respond to your voice (like gemini voice match)",
+                    style = CailinTextStyles.statusMono,
+                    color = palette.secondary
+                )
+            }
+            Text(
+                text = when {
+                    !hasVoicePrint -> "enroll first"
+                    wakeGuardEnabled -> "on"
+                    else -> "off"
+                },
+                style = CailinTextStyles.statusMono,
+                color = if (wakeGuardEnabled && hasVoicePrint) palette.accent else palette.secondary
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(hairline)
+                .background(palette.divider)
+        )
+
         // Enroll row
         Row(
             modifier = Modifier
@@ -159,10 +202,15 @@ fun VoiceMatchScreen(
                     scope.launch {
                         try {
                             withContext(Dispatchers.IO) { onPauseWakeWord() }
+                            val prompts = listOf(
+                                "say 'hey cailin'",
+                                "say 'ok cailin'",
+                                "say 'hey cailin, what is the weather?'"
+                            )
                             val collected = mutableListOf<ByteArray>()
                             var step = 1
-                            while (step <= 3) {
-                                statusMessage = "say 'hey cailin' (sample $step of 3)..."
+                            while (step <= prompts.size) {
+                                statusMessage = "${prompts[step - 1]} (sample $step of ${prompts.size})..."
                                 val pcm = withContext(Dispatchers.IO) {
                                     VoiceMatcher.captureSampleBlocking(2_400L) { lvl ->
                                         liveLevel = lvl
@@ -171,8 +219,8 @@ fun VoiceMatchScreen(
                                 val valid = pcm != null && withContext(Dispatchers.IO) {
                                     onValidateSample(pcm)
                                 }
-                                if (valid && pcm != null) {
-                                    collected.add(pcm)
+                                if (valid) {
+                                    collected.add(pcm!!)
                                     statusMessage = "sample $step captured"
                                     step++
                                     delay(500)

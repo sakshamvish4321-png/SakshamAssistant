@@ -185,6 +185,10 @@
             android:exported="false" />
 
         <service
+            android:name=".service.FloatingWakeOverlayService"
+            android:exported="false" />
+
+        <service
             android:name=".callscreening.CailinCallScreeningService"
             android:exported="true"
             android:permission="android.permission.BIND_SCREENING_SERVICE">

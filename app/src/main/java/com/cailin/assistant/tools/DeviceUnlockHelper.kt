@@ -104,6 +104,34 @@ class DeviceUnlockHelper(
         )
     }
 
+    /**
+     * Hands-free Gemini-style lockscreen wake:
+     * Wakes display, dismisses swipe-only keyguard if configured, and launches Cailin's
+     * lockscreen assistant without forcing a PIN prompt over hands-free voice answers.
+     */
+    fun wakeForHandsFreeAssist(
+        dismissSwipeLock: Boolean = true,
+        openLockscreenAssist: Boolean = true
+    ): DeviceWakeOutcome {
+        val awake = UnlockProxyActivity.wakeDisplayOnly(context)
+        if (dismissSwipeLock && isDeviceLocked() && !isDeviceSecure()) {
+            val outcome = UnlockProxyActivity.wakeAndDismiss(context)
+            if (!outcome.unlocked) {
+                performSwipeUpUnlock()
+            }
+        }
+        if (openLockscreenAssist) {
+            CailinForegroundService.wakeLockScreenUi(context)
+        }
+        val locked = isDeviceLocked()
+        return DeviceWakeOutcome(
+            ok = awake || isScreenInteractive(),
+            screenAwake = isScreenInteractive(),
+            isLocked = locked,
+            message = if (locked) "Lock screen assistant ready." else "Unlocked and ready."
+        )
+    }
+
     fun lockScreenNow(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
         val svc = CailinAccessibilityService.instance ?: return false

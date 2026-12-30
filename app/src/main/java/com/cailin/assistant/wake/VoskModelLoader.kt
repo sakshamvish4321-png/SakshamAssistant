@@ -22,6 +22,8 @@ object VoskModelLoader {
     @Volatile
     private var cachedModel: Model? = null
 
+    private val loadLock = Any()
+
     fun preloadAsync(context: Context, scope: CoroutineScope) {
         if (cachedModel != null) return
         val appContext = context.applicationContext
@@ -29,6 +31,8 @@ object VoskModelLoader {
             load(appContext)
         }
     }
+
+    fun isLoaded(): Boolean = cachedModel != null
 
     fun isReady(context: Context): Boolean {
         if (cachedModel != null) return true
@@ -39,21 +43,23 @@ object VoskModelLoader {
         }.getOrDefault(false)
     }
 
-    @Synchronized
     fun load(context: Context): Model? {
         cachedModel?.let { return it }
-        val appContext = context.applicationContext
-        val destDir = File(appContext.filesDir, DEST_DIR_NAME)
-        val marker = File(destDir, MARKER_FILE)
+        synchronized(loadLock) {
+            cachedModel?.let { return it }
+            val appContext = context.applicationContext
+            val destDir = File(appContext.filesDir, DEST_DIR_NAME)
+            val marker = File(destDir, MARKER_FILE)
 
-        return runCatching {
-            if (!marker.exists()) {
-                if (destDir.exists()) destDir.deleteRecursively()
-                copyAssetDir(appContext.assets, ASSET_DIR, destDir)
-                marker.createNewFile()
-            }
-            Model(destDir.absolutePath).also { cachedModel = it }
-        }.getOrNull()
+            return runCatching {
+                if (!marker.exists()) {
+                    if (destDir.exists()) destDir.deleteRecursively()
+                    copyAssetDir(appContext.assets, ASSET_DIR, destDir)
+                    marker.createNewFile()
+                }
+                Model(destDir.absolutePath).also { cachedModel = it }
+            }.getOrNull()
+        }
     }
 
     @Throws(IOException::class)

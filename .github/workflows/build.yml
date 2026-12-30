@@ -89,16 +89,16 @@ jobs:
             "releaseDate": "$(date -u +%Y-%m-%d)",
             "mandatory": false,
             "newFeatures": [
-              "Dynamic Gemini Model Selector across Settings, Control Center, Workspace & Voice (no hardcoded model; supports Live API discovery + Live/Fast/Reasoning presets & custom IDs)",
-              "Live Voice Captions on Home Orb + automatic Voice-to-Workspace transcript history sync",
-              "Encrypted & JSON Backup Restore in Security & Privacy (restores memories, commands, personalization & model settings)",
-              "In-App Crash Reporter & Last Crash Log viewer in Control Center",
-              "Public GitHub Repository for instant token-free direct OTA updates inside Cailin"
+              "Gemini-style Always-Ready Wake Word ('Hey Cailin', 'OK Cailin', 'Hey Gemini', custom phrases) with trailing command capture & zero-gap mic handoff",
+              "Automatic Wake Word Auto-Restart + 3s Foreground Watchdog + Screen-State Receiver for rock-solid hands-free listening",
+              "Google Gemini-style Floating Wake Overlay Sheet with live captions & 1-tap Live Screen Reading over any unlocked app",
+              "Upgraded Voice Match with Speaker-Only Wake Guard, click-resilient MFCC gain normalization & multi-template speaker verification",
+              "Ultra-fast Live Screen Reading (read_screen tool + ML Kit OCR screenshot fallback + Hindi/Hinglish/English commands) & Offline Assistant Fallback"
             ],
             "bugFixes": [
-              "Fixed native Scudo double-free/UAF crash in libvosk.so (WakeWordEngine & OfflineSpeechRecognizer single-owner Recognizer/AudioRecord guard)",
-              "Moved WakeWordEngine stop & live voice session transitions off the Main UI thread to eliminate orb-tap stalls and races",
-              "Fixed MicRecorder resource cleanup and wired VoiceEnginePolicy latency tuning into LiveVoiceSession & Calling Assistant backend"
+              "Fixed v6.3.0 wake word silent failure caused by NoiseSuppressor double-filtering, strict RMS gate dropping quiet/far-field speech, and missing auto-retry when AudioRecord/Vosk is warming up",
+              "Fixed lock screen hands-free Frame-1 dismissal race and Android 10-15 background activity launch block using timed wake lock + FullScreenIntent",
+              "Faster Gemini Live VAD responsiveness (150ms/220ms endpointing) and non-blocking Vosk model warmup"
             ],
             "releaseNotes": "Cailin ${VER_NAME} (versionCode=${VER_CODE})"
           }

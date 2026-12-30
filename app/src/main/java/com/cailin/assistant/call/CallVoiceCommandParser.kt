@@ -24,7 +24,8 @@ enum class CallVoiceActionType {
     UNLOCK_DEVICE,
     LOCK_SCREEN,
     TAKE_SCREENSHOT,
-    OPEN_CAMERA
+    OPEN_CAMERA,
+    READ_SCREEN
 }
 
 data class ParsedCallVoiceCommand(
@@ -247,6 +248,19 @@ object CallVoiceCommandParser {
                 action = CallVoiceActionType.OPEN_CAMERA,
                 targetQuery = if (lower.contains("selfie") || lower.contains("front")) "selfie" else "photo"
             )
+        }
+
+        // 7g. Live fast screen reading
+        if (matchesAny(
+                lower,
+                listOf(
+                    "read screen", "read my screen", "read the screen", "what is on my screen",
+                    "what's on my screen", "whats on my screen", "live screen read",
+                    "screen padho", "screen par kya hai", "screen read karo", "स्क्रीन पढ़ो", "स्क्रीन पर क्या है"
+                )
+            )
+        ) {
+            return ParsedCallVoiceCommand(CallVoiceActionType.READ_SCREEN)
         }
 
         // 8. Call contact: "call Rahul", "Rahul ko call karo", "phone lagao Rahul ko"

@@ -14,8 +14,17 @@ object ToolSchemas {
 
     private fun createToolsArray(): JsonArray {
         val declarations = JsonArray().apply {
-            // Screen tools (7)
-            add(fn("inspect_screen", "Read the current screen's labeled elements.", emptyMap()))
+            // Screen tools (8)
+            add(fn("inspect_screen", "Read the current screen's labeled interactive elements for tapping/typing.", emptyMap()))
+            add(
+                fn(
+                    "read_screen",
+                    "Fast live screen reader: extracts full readable text on the current screen (with OCR fallback for images/videos) so you can summarize or read it aloud immediately.",
+                    mapOf(
+                        "mode" to prop("string", "summary, full, or ocr")
+                    )
+                )
+            )
             add(
                 fn(
                     "tap",

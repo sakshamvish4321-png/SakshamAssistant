@@ -29,7 +29,7 @@ class CailinCoreLogicTest {
     @Test
     fun wakeWordDefaultsAndSanitizationWork() {
         val defaults = WakeWordConfig.defaultEntries().map { it.phrase }
-        assertEquals(listOf("hey cailin", "hi cailin", "hello cailin"), defaults)
+        assertEquals(listOf("hey cailin", "ok cailin", "hi cailin", "hello cailin"), defaults)
         assertEquals("hey nova", WakeWordStore.sanitizePhrase("  Hey, Nova!! 123 "))
     }
 

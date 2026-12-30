@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -32,33 +31,58 @@ data class WakeEngineStatus(
     val listeningMode: WakeListeningMode = WakeListeningMode.ALWAYS_ON
 )
 
+data class WakeMatchResult(
+    val rawMatched: String,
+    val normalizedPhrase: String,
+    val trailingCommand: String = ""
+)
+
 /**
- * Pure Kotlin offline wake-word matcher with phonetic Cailin aliases and Levenshtein fuzzy matching.
- * Designed for high first-try recall with vosk-model-small-en-us-0.15 without OOV grammar drops.
+ * Pure Kotlin offline wake-word matcher with expanded phonetic Cailin/Gemini aliases,
+ * Levenshtein fuzzy matching, and trailing-command extraction for zero-gap "OK Google"-style commands.
  */
 object WakePhraseMatcher {
 
     private val wakePrefixes: Set<String> = setOf(
-        "hey", "hi", "high", "hello", "ok", "okay", "a", "oye", "sun", "suno", "soon", "yo", "the"
+        "hey", "hi", "high", "hello", "ok", "okay", "a", "eh", "aye", "he", "ye",
+        "oye", "sun", "suno", "soon", "yo", "the", "oh"
     )
 
     private val strongStandaloneCailinAliases: Set<String> = setOf(
-        "cailin", "caitlin", "kaelin", "kalin", "kailin", "cailyn", "caylin", "kaylin", "kaelen", "kaelyn"
+        "cailin", "caitlin", "kaelin", "kalin", "kailin", "cailyn", "caylin",
+        "kaylin", "kaelen", "kaelyn", "katelyn", "katelynn", "kayleen", "keelan", "keelin"
     )
 
     private val prefixCailinTokens: Set<String> = strongStandaloneCailinAliases + setOf(
         "colin", "kellen", "cullen", "kelly", "calling", "carlin", "callum", "kylin",
-        "helen", "ellen", "sailing", "cayenne", "allen", "kyle", "caleb", "kevin", "calvin"
+        "helen", "ellen", "sailing", "cayenne", "allen", "kyle", "caleb", "kevin", "calvin",
+        "kaylen", "kalen", "calen", "killian", "hailey", "haley", "kayla", "kaylee",
+        "celine", "ceiling", "telling", "feeling", "failing", "clean", "cayla", "kylie",
+        "gail", "dale"
     )
 
     private val multiTokenCailinSuffixes: List<Pair<String, String>> = listOf(
         "kay" to "lin",
         "kay" to "lynn",
+        "kay" to "len",
+        "kay" to "leen",
         "cay" to "lin",
+        "cay" to "len",
         "k" to "lin",
         "k" to "lynn",
+        "k" to "len",
+        "k" to "line",
         "que" to "lin",
-        "c" to "lin"
+        "c" to "lin",
+        "c" to "len",
+        "c" to "line",
+        "call" to "in",
+        "kill" to "in",
+        "tell" to "in"
+    )
+
+    private val geminiAliases: Set<String> = setOf(
+        "gemini", "jemini", "jiminy", "germany", "jenny", "jamie"
     )
 
     private fun phoneticSkeleton(word: String): String = word
@@ -82,64 +106,103 @@ object WakePhraseMatcher {
         val skel = phoneticSkeleton(token)
         return levenshtein(skel, "cailin") <= 1 || levenshtein(skel, "caitlin") <= 1
     }
+
+    private fun isGeminiLike(token: String): Boolean {
+        if (token in geminiAliases) return true
+        return token.length >= 5 && levenshtein(token, "gemini") <= 1
+    }
+
     private val nonWordRegex = Regex("[^a-z0-9\\s]")
     private val spaceRegex = Regex("\\s+")
+    private val okSplitRegex = Regex("\\bo\\s+k\\b")
 
     fun normalizeText(raw: String): String =
         raw.lowercase()
             .replace(nonWordRegex, " ")
             .replace(spaceRegex, " ")
+            .replace(okSplitRegex, "ok")
             .trim()
 
     fun findMatch(
         heardRaw: String,
         configuredPhrases: List<String>
-    ): Pair<String, String>? {
+    ): Pair<String, String>? =
+        findMatchWithTrailing(heardRaw, configuredPhrases)
+            ?.let { it.rawMatched to it.normalizedPhrase }
+
+    fun findMatchWithTrailing(
+        heardRaw: String,
+        configuredPhrases: List<String>
+    ): WakeMatchResult? {
         val heard = normalizeText(heardRaw)
         if (heard.isBlank()) return null
 
         val cleanConfigured = configuredPhrases.map { normalizeText(it) }.filter { it.isNotBlank() }
         if (cleanConfigured.isEmpty()) return null
 
+        val tokens = heard.split(' ').filter { it.isNotBlank() }
+
         // 1. Direct phrase boundary check for all configured phrases
         for (phrase in cleanConfigured) {
-            if (containsBoundary(heard, phrase)) {
-                return phrase to phrase
+            val pTokens = phrase.split(' ').filter { it.isNotBlank() }
+            val startIdx = indexOfSublist(tokens, pTokens)
+            if (startIdx >= 0) {
+                val trailing = tokens.drop(startIdx + pTokens.size).joinToString(" ")
+                return WakeMatchResult(phrase, phrase, trailing)
             }
         }
 
-        val tokens = heard.split(' ').filter { it.isNotBlank() }
         val hasCailinWake = cleanConfigured.any { it.contains("cailin") }
         val allowStandaloneCailin = cleanConfigured.any { it == "cailin" }
+        val hasGeminiWake = cleanConfigured.any { it.contains("gemini") }
 
-        // 2. Phonetic & fuzzy matching for "Hey/Hi/OK/Hello Cailin" variants
+        // 2. Phonetic & fuzzy matching for "Hey/Hi/OK/Hello Cailin" and Gemini variants
         if (hasCailinWake) {
             for (i in tokens.indices) {
                 val tok = tokens[i]
                 if (tok in wakePrefixes && i + 1 < tokens.size) {
                     val next = tokens[i + 1]
                     if (isCailinLike(next)) {
-                        return "$tok $next" to normalizePrefix(tok)
+                        val trailing = tokens.drop(i + 2).joinToString(" ")
+                        return WakeMatchResult("$tok $next", normalizePrefix(tok), trailing)
                     }
                     if (i + 2 < tokens.size) {
                         val two = next to tokens[i + 2]
                         if (two in multiTokenCailinSuffixes) {
-                            return "$tok ${two.first} ${two.second}" to normalizePrefix(tok)
+                            val trailing = tokens.drop(i + 3).joinToString(" ")
+                            return WakeMatchResult(
+                                "$tok ${two.first} ${two.second}",
+                                normalizePrefix(tok),
+                                trailing
+                            )
                         }
                     }
                 }
                 if (allowStandaloneCailin && (tok in strongStandaloneCailinAliases ||
                         (tok.length >= 5 && levenshtein(tok, "cailin") <= 1))
                 ) {
-                    return tok to "cailin"
+                    val trailing = tokens.drop(i + 1).joinToString(" ")
+                    return WakeMatchResult(tok, "cailin", trailing)
                 }
                 if (allowStandaloneCailin && i + 1 < tokens.size && (tok to tokens[i + 1]) in multiTokenCailinSuffixes) {
-                    return "$tok ${tokens[i + 1]}" to "cailin"
+                    val trailing = tokens.drop(i + 2).joinToString(" ")
+                    return WakeMatchResult("$tok ${tokens[i + 1]}", "cailin", trailing)
                 }
             }
         }
 
-        // 3. Token-level fuzzy match for custom user wake phrases (e.g. "hey nova", "ok jarvis")
+        if (hasGeminiWake) {
+            for (i in tokens.indices) {
+                val tok = tokens[i]
+                if (tok in wakePrefixes && i + 1 < tokens.size && isGeminiLike(tokens[i + 1])) {
+                    val trailing = tokens.drop(i + 2).joinToString(" ")
+                    val norm = if (tok == "ok" || tok == "okay") "ok gemini" else "hey gemini"
+                    return WakeMatchResult("$tok ${tokens[i + 1]}", norm, trailing)
+                }
+            }
+        }
+
+        // 3. Token-level fuzzy match for custom user wake phrases (e.g. "hey nova", "ok google")
         for (phrase in cleanConfigured) {
             if (phrase.contains("cailin")) continue
             val pTokens = phrase.split(' ').filter { it.isNotBlank() }
@@ -150,18 +213,35 @@ object WakePhraseMatcher {
                     val expected = pTokens[j]
                     val actual = tokens[start + j]
                     val maxDist = if (expected.length >= 5) 1 else 0
-                    if (actual != expected && levenshtein(actual, expected) > maxDist) {
+                    val okVariant = (expected == "ok" && actual == "okay") || (expected == "okay" && actual == "ok")
+                    if (!okVariant && actual != expected && levenshtein(actual, expected) > maxDist) {
                         allMatched = false
                         break
                     }
                 }
                 if (allMatched) {
                     val rawMatched = tokens.subList(start, start + pTokens.size).joinToString(" ")
-                    return rawMatched to phrase
+                    val trailing = tokens.drop(start + pTokens.size).joinToString(" ")
+                    return WakeMatchResult(rawMatched, phrase, trailing)
                 }
             }
         }
         return null
+    }
+
+    private fun indexOfSublist(haystack: List<String>, needle: List<String>): Int {
+        if (needle.isEmpty() || haystack.size < needle.size) return -1
+        for (i in 0..(haystack.size - needle.size)) {
+            var ok = true
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) {
+                    ok = false
+                    break
+                }
+            }
+            if (ok) return i
+        }
+        return -1
     }
 
     private fun normalizePrefix(prefix: String): String = when (prefix) {
@@ -169,13 +249,6 @@ object WakePhraseMatcher {
         "hello" -> "hello cailin"
         "ok", "okay" -> "ok cailin"
         else -> "hey cailin"
-    }
-
-    private fun containsBoundary(haystack: String, needle: String): Boolean {
-        if (haystack == needle) return true
-        return haystack.startsWith("$needle ") ||
-            haystack.endsWith(" $needle") ||
-            haystack.contains(" $needle ")
     }
 
     internal fun levenshtein(a: String, b: String): Int {
@@ -198,18 +271,18 @@ object WakePhraseMatcher {
 
 /**
  * Gemini-style instant offline wake word detector:
- * - Runs Vosk full small-model recognizer (no brittle OOV grammar dropping custom/Hinglish phrases).
+ * - Runs Vosk full small-model recognizer without brittle OOV grammar drops.
  * - Evaluates partialResult every ~32 ms so "Hey Cailin ..." triggers immediately without waiting for silence.
- * - Uses WakePhraseMatcher (phonetic + edit-distance matching) for high first-try recall.
- * - Auto-recovers from zero-PCM silent sources and cleanly releases resources in finally.
+ * - Releases AudioRecord BEFORE invoking onWakeDetected for near-zero (<10ms) mic handoff to LiveVoiceSession.
+ * - Auto-recovers from zero-PCM / busy / stalled mic sources and signals onUnexpectedStop on startup failures too.
  */
 class WakeWordEngine(
     context: Context,
     private val wakePhrasesProvider: () -> List<String> = { CailinConstants.WAKE_PHRASES },
-    private val sensitivityProvider: () -> Float = { 0.72f },
+    private val sensitivityProvider: () -> Float = { 0.78f },
     private val listeningModeProvider: () -> WakeListeningMode = { WakeListeningMode.ALWAYS_ON },
     private val onUnexpectedStop: (() -> Unit)? = null,
-    private val onWakeDetected: (phrase: String, capturedPcm: ByteArray) -> Unit
+    private val onWakeDetected: (phrase: String, capturedPcm: ByteArray, trailingCommand: String) -> Unit
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -231,7 +304,7 @@ class WakeWordEngine(
 
     /**
      * Thread-safe single-owner guard for native Vosk Recognizer & AudioRecord.
-     * Prevents Scudo double-free / use-after-free aborts when stop() and worker finally race.
+     * Supports releasing AudioRecord immediately before firing wake callback.
      */
     private class VoskSession(
         @Volatile var record: AudioRecord,
@@ -276,7 +349,7 @@ class WakeWordEngine(
             runCatching { record.stop() }
         }
 
-        fun releaseOnce() {
+        fun releaseRecordOnly() {
             if (recordReleased.compareAndSet(false, true)) {
                 val recRef = record
                 val nsRef = noiseSuppressor
@@ -285,6 +358,10 @@ class WakeWordEngine(
                 runCatching { nsRef?.release() }
                 runCatching { recRef.release() }
             }
+        }
+
+        fun releaseOnce() {
+            releaseRecordOnly()
             synchronized(recLock) {
                 if (recClosed.compareAndSet(false, true)) {
                     runCatching { recognizer.close() }
@@ -327,8 +404,9 @@ class WakeWordEngine(
 
             val model = VoskModelLoader.load(appContext)
             if (model == null) {
-                _status.value = _status.value.copy(running = false, statusText = "vosk model unavailable")
-                DiagnosticLogger.log("Wake", "Failed to load Vosk model")
+                _status.value = _status.value.copy(running = false, statusText = "vosk model loading")
+                DiagnosticLogger.log("Wake", "Vosk model unavailable yet; scheduling retry")
+                onUnexpectedStop?.invoke()
                 return false
             }
 
@@ -336,6 +414,7 @@ class WakeWordEngine(
                 Recognizer(model, CailinConstants.MIC_SAMPLE_RATE.toFloat())
             }.getOrNull() ?: run {
                 _status.value = _status.value.copy(running = false, statusText = "recognizer init failed")
+                onUnexpectedStop?.invoke()
                 return false
             }
 
@@ -346,15 +425,20 @@ class WakeWordEngine(
             ).coerceAtLeast(4096)
 
             var preferMicSource = false
-            val record = openMicWithFallback(minBuf, preferMicSource)
-            if (record == null) {
+            val opened = openMicWithFallback(minBuf, preferMicSource)
+            if (opened == null) {
                 runCatching { rec.close() }
-                _status.value = _status.value.copy(running = false, statusText = "mic unavailable")
-                DiagnosticLogger.log("Wake", "AudioRecord failed to open")
+                _status.value = _status.value.copy(running = false, statusText = "mic busy (retrying)")
+                DiagnosticLogger.log("Wake", "AudioRecord busy/unavailable; scheduling auto-retry")
+                onUnexpectedStop?.invoke()
                 return false
             }
-
-            val ns = createNoiseSuppressor(record.audioSessionId)
+            val (record, usedMicSource) = opened
+            val ns = if (usedMicSource == MediaRecorder.AudioSource.MIC) {
+                createNoiseSuppressor(record.audioSessionId)
+            } else {
+                null
+            }
             val session = VoskSession(record, rec, ns)
             resetRingBuffer()
             stopRequested.set(false)
@@ -373,6 +457,7 @@ class WakeWordEngine(
                 val chunkBytes = if (mode == WakeListeningMode.LOW_POWER) 2560 else 1024
                 val buffer = ByteArray(chunkBytes)
                 var consecutiveErrors = 0
+                var consecutiveZeroReads = 0
                 var consecutiveZeroChunks = 0
                 var lastPartialCandidate = ""
                 var partialHits = 0
@@ -385,22 +470,43 @@ class WakeWordEngine(
                         if (read <= 0) {
                             if (read < 0 && running.get() && !stopRequested.get()) {
                                 consecutiveErrors++
-                                if (consecutiveErrors > 25) {
+                                if (consecutiveErrors > 20) {
                                     DiagnosticLogger.log("Wake", "Mic read interrupted ($read)")
                                     interruptedByError = true
                                     break
                                 }
-                                runCatching { Thread.sleep((200L * consecutiveErrors).coerceAtMost(1_200L)) }
+                                runCatching { Thread.sleep((160L * consecutiveErrors).coerceAtMost(1_000L)) }
                                 preferMicSource = !preferMicSource
                                 val reopened = openMicWithFallback(minBuf, preferMicSource)
                                 if (reopened != null) {
-                                    session.swapRecord(reopened, createNoiseSuppressor(reopened.audioSessionId))
+                                    val (newRec, src) = reopened
+                                    val newNs = if (src == MediaRecorder.AudioSource.MIC) {
+                                        createNoiseSuppressor(newRec.audioSessionId)
+                                    } else null
+                                    session.swapRecord(newRec, newNs)
                                     consecutiveErrors = 0
+                                }
+                            } else if (read == 0 && running.get() && !stopRequested.get()) {
+                                consecutiveZeroReads++
+                                if (consecutiveZeroReads >= 40) {
+                                    consecutiveZeroReads = 0
+                                    preferMicSource = !preferMicSource
+                                    val reopened = openMicWithFallback(minBuf, preferMicSource)
+                                    if (reopened != null) {
+                                        val (newRec, src) = reopened
+                                        val newNs = if (src == MediaRecorder.AudioSource.MIC) {
+                                            createNoiseSuppressor(newRec.audioSessionId)
+                                        } else null
+                                        session.swapRecord(newRec, newNs)
+                                    }
+                                } else {
+                                    runCatching { Thread.sleep(15) }
                                 }
                             }
                             continue
                         }
                         consecutiveErrors = 0
+                        consecutiveZeroReads = 0
 
                         if (isAllZeroSamples(buffer, read)) {
                             consecutiveZeroChunks++
@@ -409,7 +515,11 @@ class WakeWordEngine(
                                 preferMicSource = !preferMicSource
                                 val reopened = openMicWithFallback(minBuf, preferMicSource)
                                 if (reopened != null) {
-                                    session.swapRecord(reopened, createNoiseSuppressor(reopened.audioSessionId))
+                                    val (newRec, src) = reopened
+                                    val newNs = if (src == MediaRecorder.AudioSource.MIC) {
+                                        createNoiseSuppressor(newRec.audioSessionId)
+                                    } else null
+                                    session.swapRecord(newRec, newNs)
                                     DiagnosticLogger.log("Wake", "Switched mic source after silent stream")
                                 }
                             }
@@ -426,13 +536,12 @@ class WakeWordEngine(
                         }
 
                         val activePhrases = wakePhrasesProvider().map { it.trim().lowercase() }.filter { it.isNotBlank() }
-                        val matchPair = WakePhraseMatcher.findMatch(heardText, activePhrases)
-                        if (matchPair != null) {
-                            val (rawMatch, normalized) = matchPair
-                            val isSingleWord = !rawMatch.contains(' ')
+                        val match = WakePhraseMatcher.findMatchWithTrailing(heardText, activePhrases)
+                        if (match != null) {
+                            val isSingleWord = !match.rawMatched.contains(' ')
                             if (!isFinal && isSingleWord) {
-                                if (normalized == lastPartialCandidate) partialHits++ else {
-                                    lastPartialCandidate = normalized
+                                if (match.normalizedPhrase == lastPartialCandidate) partialHits++ else {
+                                    lastPartialCandidate = match.normalizedPhrase
                                     partialHits = 1
                                 }
                                 if (partialHits < 2) continue
@@ -442,26 +551,33 @@ class WakeWordEngine(
                             if (now - lastTriggerMs.get() < TRIGGER_DEBOUNCE_MS) continue
 
                             val recentSnapshot = snapshotRing()
-                            val recentRms = computePeakFrameRms(recentSnapshot)
+                            val recentRms = maxOf(
+                                computePeakFrameRms(recentSnapshot),
+                                computePeakFrameRms(buffer, read)
+                            )
                             val baseMinRms = sensitivityToMinRms(sensitivityProvider())
                             val effectiveMinRms = if (isFinal || !isSingleWord) {
-                                (baseMinRms * 0.55f).coerceAtLeast(4f)
+                                (baseMinRms * 0.35f).coerceAtLeast(1.5f)
                             } else {
                                 baseMinRms
                             }
                             if (recentRms >= effectiveMinRms) {
                                 lastTriggerMs.set(now)
                                 wakeTriggered = true
+                                // Release AudioRecord BEFORE notifying controller so LiveVoiceSession gets the mic in <5ms.
+                                session.releaseRecordOnly()
+                                running.set(false)
                                 _status.value = _status.value.copy(
-                                    lastMatchedPhrase = normalized,
+                                    running = false,
+                                    lastMatchedPhrase = match.normalizedPhrase,
                                     lastDetectedAtMs = now,
-                                    statusText = "detected: $normalized"
+                                    statusText = "detected: ${match.normalizedPhrase}"
                                 )
                                 DiagnosticLogger.log(
                                     "Wake",
-                                    "Matched '$normalized' from '$heardText' (final=$isFinal, rms=${recentRms.toInt()})"
+                                    "Matched '${match.normalizedPhrase}' from '$heardText' (final=$isFinal, rms=${recentRms.toInt()})"
                                 )
-                                onWakeDetected(normalized, recentSnapshot)
+                                onWakeDetected(match.normalizedPhrase, recentSnapshot, match.trailingCommand)
                                 break
                             }
                         } else if (isFinal) {
@@ -526,13 +642,17 @@ class WakeWordEngine(
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(4096)
-            val record = openMicWithFallback(minBuf, preferMicFirst = false) ?: run {
+            val opened = openMicWithFallback(minBuf, preferMicFirst = false) ?: run {
                 runCatching { rec.close() }
                 mainHandler.post { onError("microphone unavailable") }
                 return false
             }
-
-            val ns = createNoiseSuppressor(record.audioSessionId)
+            val (record, usedMicSource) = opened
+            val ns = if (usedMicSource == MediaRecorder.AudioSource.MIC) {
+                createNoiseSuppressor(record.audioSessionId)
+            } else {
+                null
+            }
             val session = VoskSession(record, rec, ns)
             stopRequested.set(false)
             activeSession = session
@@ -597,17 +717,19 @@ class WakeWordEngine(
     }
 
     private fun sensitivityToMinRms(sensitivity: Float): Float {
-        // 1.0 -> 4f, 0.72 -> 28f, 0.30 -> 64f
+        // Gentle gate so normal/quiet speech never gets dropped once Vosk already matched.
+        // 1.0 -> 2f, 0.78 -> 7.5f, 0.30 -> 19.5f
         val clamped = sensitivity.coerceIn(0.30f, 1.0f)
-        return 4f + (1.0f - clamped) * 85f
+        return 2f + (1.0f - clamped) * 25f
     }
 
-    private fun computePeakFrameRms(bytes: ByteArray): Float {
-        if (bytes.size < 640) return 0f
+    private fun computePeakFrameRms(bytes: ByteArray, limitLen: Int = bytes.size): Float {
+        val len = minOf(bytes.size, limitLen)
+        if (len < 320) return 0f
         var best = 0f
-        val step = 640
-        var start = maxOf(0, bytes.size - CailinConstants.MIC_SAMPLE_RATE * 2 * 3 / 2)
-        while (start + step <= bytes.size) {
+        val step = minOf(640, len - (len % 2))
+        var start = maxOf(0, len - CailinConstants.MIC_SAMPLE_RATE * 2 * 3 / 2)
+        while (start + step <= len) {
             var sumSq = 0.0
             var count = 0
             var i = start
@@ -619,7 +741,7 @@ class WakeWordEngine(
             }
             val rms = if (count == 0) 0f else sqrt(sumSq / count).toFloat()
             if (rms > best) best = rms
-            start += step / 2
+            start += maxOf(160, step / 2)
         }
         return best
     }
@@ -662,7 +784,7 @@ class WakeWordEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun openMicWithFallback(bufferSize: Int, preferMicFirst: Boolean): AudioRecord? {
+    private fun openMicWithFallback(bufferSize: Int, preferMicFirst: Boolean): Pair<AudioRecord, Int>? {
         val sources = if (preferMicFirst) {
             listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION)
         } else {
@@ -686,7 +808,7 @@ class WakeWordEngine(
 
             runCatching { candidate.startRecording() }
             if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                return candidate
+                return candidate to source
             }
             runCatching { candidate.stop() }
             candidate.release()
@@ -741,6 +863,6 @@ class WakeWordEngine(
 
     private companion object {
         const val RING_BUFFER_BYTES = CailinConstants.MIC_SAMPLE_RATE * 2 * 5 / 2
-        const val TRIGGER_DEBOUNCE_MS = 1_200L
+        const val TRIGGER_DEBOUNCE_MS = 1_100L
     }
 }

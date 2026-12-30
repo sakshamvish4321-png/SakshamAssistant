@@ -68,6 +68,8 @@ import com.cailin.assistant.tools.PromptBuilder
 import com.cailin.assistant.tools.ToolDispatcher
 import com.cailin.assistant.ui.orb.OrbState
 import com.cailin.assistant.voice.EmotionAnalyzer
+import com.cailin.assistant.voice.OfflineSpeechRecognizer
+import com.cailin.assistant.voice.OfflineTtsEngine
 import com.cailin.assistant.wake.VoiceMatchResult
 import com.cailin.assistant.wake.VoiceMatcher
 import com.cailin.assistant.wake.VoskModelLoader
@@ -209,7 +211,13 @@ class CailinController private constructor(context: Context) {
     private var transientErrorActive = false
     @Volatile
     private var liveSessionActive = false
+    @Volatile
+    var isUiInForeground = false
     private val liveSessionTransitionPending = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val offlineFallbackActive = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private var offlineStt: OfflineSpeechRecognizer? = null
+    private var offlineTts: OfflineTtsEngine? = null
 
     private val equalAiCallSession = EqualAiCallSession(
         context = appContext,
@@ -235,13 +243,13 @@ class CailinController private constructor(context: Context) {
         listeningModeProvider = { wakeWordStore.current().listeningMode },
         onUnexpectedStop = {
             scope.launch {
-                delay(2_000L)
+                delay(750L)
                 ensureWakeWordState()
             }
         }
-    ) { phrase, capturedPcm ->
+    ) { phrase, capturedPcm, trailingCommand ->
         scope.launch {
-            handleWakeDetected(phrase, capturedPcm)
+            handleWakeDetected(phrase, capturedPcm, trailingCommand)
         }
     }
 
@@ -283,7 +291,9 @@ class CailinController private constructor(context: Context) {
                 _liveCaption.value = ""
                 _orbState.value = OrbState.STANDBY
                 refreshStatusText()
-                ensureWakeWordState()
+                if (wakeWordStore.current().autoRestartAfterWake) {
+                    ensureWakeWordState()
+                }
             },
             liveModelProvider = { llmProviderStore.current().effectiveGeminiLiveModel() },
             voicePolicyProvider = { llmProviderStore.current().voiceEnginePolicy },
@@ -341,42 +351,199 @@ class CailinController private constructor(context: Context) {
         refreshStatusText()
     }
 
-    private fun handleWakeDetected(phrase: String, capturedPcm: ByteArray) {
-        DiagnosticLogger.log("Wake", "Triggered by '$phrase'")
+    private fun handleWakeDetected(phrase: String, capturedPcm: ByteArray, trailingCommand: String = "") {
+        DiagnosticLogger.log("Wake", "Triggered by '$phrase' (trailing='${trailingCommand.take(40)}')")
         _wakePulseTrigger.value = System.currentTimeMillis()
         if (wakeWordStore.current().playActivationSound) {
             ChimePlayer.playConnectChime()
         }
+
         val locked = unlockHelper.isDeviceLocked() || !unlockHelper.isScreenInteractive()
-        if (locked) {
-            if (voicePrintStore.isVoiceMatchEnabled()) {
-                val match = unlockHelper.verifyWakeUtterance(capturedPcm)
-                val pct = (match.score * 100f).toInt().coerceIn(0, 100)
-                DiagnosticLogger.log("VoiceMatch", "score=$pct% matched=${match.matched} speech=${match.speechDetected}")
-                if (!match.matched) {
-                    showTransientError(if (match.speechDetected) "voice mismatch ($pct%)" else "voice not clear")
-                    synchronized(micTransitionLock) {
-                        wakeWordEngine.stop()
-                    }
+        val mustVerifyVoice = (locked && voicePrintStore.isVoiceMatchEnabled()) ||
+            voicePrintStore.isWakeGuardEnabled()
+
+        if (mustVerifyVoice) {
+            val match = unlockHelper.verifyWakeUtterance(capturedPcm)
+            val pct = (match.score * 100f).toInt().coerceIn(0, 100)
+            DiagnosticLogger.log("VoiceMatch", "score=$pct% matched=${match.matched} speech=${match.speechDetected}")
+            if (!match.matched) {
+                showTransientError(if (match.speechDetected) "voice mismatch ($pct%)" else "voice not clear")
+                if (wakeWordStore.current().autoRestartAfterWake) {
                     ensureWakeWordState()
-                    return
                 }
-                unlockHelper.attemptUnlock(capturedPcm, allowPromptFallback = true)
-            } else if (preferences.isWakeScreenOnHeyCailin()) {
-                if (preferences.isAutoDismissSwipeLock() && !unlockHelper.isDeviceSecure()) {
-                    unlockHelper.attemptUnlock(capturedPcm, allowPromptFallback = true)
-                } else {
-                    unlockHelper.wakeScreen(openLockscreenAssist = preferences.isLockscreenQuickAssist())
-                }
-            }
-            if (preferences.isLockscreenQuickAssist()) {
-                // Wake the lock screen so Cailin's Sakura Orb answers visibly on lock screen.
-                CailinForegroundService.wakeLockScreenUi(appContext)
+                return
             }
         } else if (voicePrintStore.hasVoicePrint.value && capturedPcm.isNotEmpty()) {
             unlockHelper.verifyWakeUtterance(capturedPcm)
         }
-        startLiveSession()
+
+        if (locked) {
+            if (preferences.isWakeScreenOnHeyCailin() || voicePrintStore.isVoiceMatchEnabled()) {
+                unlockHelper.wakeForHandsFreeAssist(
+                    dismissSwipeLock = preferences.isAutoDismissSwipeLock(),
+                    openLockscreenAssist = preferences.isLockscreenQuickAssist()
+                )
+            }
+        } else if (!isUiInForeground) {
+            // Gemini-style floating assistant sheet over whichever app the user is viewing.
+            FloatingWakeOverlayService.showIfPermitted(appContext)
+        }
+
+        val trailingPrompt = trailingCommand.trim().takeIf { cmd ->
+            cmd.split(' ').count { it.isNotBlank() } >= 2
+        }
+
+        val hasKey = apiKeyStore.getKey().isNotBlank()
+        val online = networkMonitor.isOnline.value
+        if (hasKey && online) {
+            startLiveSession(initialPrompt = trailingPrompt)
+        } else {
+            runOfflineWakeFallback(trailingPrompt)
+        }
+    }
+
+    private fun getOrCreateOfflineTts(): OfflineTtsEngine {
+        offlineTts?.let { return it }
+        return OfflineTtsEngine(
+            context = appContext,
+            scope = scope,
+            onAudioLevel = { lvl -> _audioLevel.value = lvl },
+            onSpeakingChanged = { speaking ->
+                _orbState.value = if (speaking) OrbState.SPEAKING else OrbState.STANDBY
+                refreshStatusText()
+            },
+            onAllDone = {
+                _orbState.value = OrbState.STANDBY
+                refreshStatusText()
+                if (wakeWordStore.current().autoRestartAfterWake) {
+                    ensureWakeWordState()
+                }
+            }
+        ).also {
+            it.setBaseVoiceSettings(preferences.getVoiceSpeed(), preferences.getVoicePitch())
+            offlineTts = it
+        }
+    }
+
+    private fun runOfflineWakeFallback(trailingCommand: String?) {
+        if (!offlineFallbackActive.compareAndSet(false, true)) return
+        if (!trailingCommand.isNullOrBlank()) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    _orbState.value = OrbState.THINKING
+                    _liveCaption.value = "you: $trailingCommand"
+                    val reply = executeOfflineOrLocalUtterance(trailingCommand)
+                    _liveCaption.value = "cailin: $reply"
+                    getOrCreateOfflineTts().speakSegment(reply, flushQueue = true)
+                } finally {
+                    offlineFallbackActive.set(false)
+                }
+            }
+            return
+        }
+
+        scope.launch(Dispatchers.IO) {
+            synchronized(micTransitionLock) {
+                wakeWordEngine.stop()
+            }
+            _orbState.value = OrbState.LISTENING
+            _statusText.value = if (apiKeyStore.getKey().isBlank()) "offline mode (add api key)" else "offline listening"
+            val stt = OfflineSpeechRecognizer(
+                context = appContext,
+                onTranscript = { text ->
+                    offlineStt?.stopListening()
+                    offlineStt = null
+                    _liveCaption.value = "you: $text"
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            _orbState.value = OrbState.THINKING
+                            val reply = executeOfflineOrLocalUtterance(text)
+                            _liveCaption.value = "cailin: $reply"
+                            getOrCreateOfflineTts().speakSegment(reply, flushQueue = true)
+                        } finally {
+                            offlineFallbackActive.set(false)
+                        }
+                    }
+                },
+                onPartialTranscript = { partial ->
+                    _liveCaption.value = "you: $partial"
+                },
+                onAudioLevel = { lvl -> _audioLevel.value = lvl },
+                onTimeoutOrSilence = {
+                    offlineStt = null
+                    offlineFallbackActive.set(false)
+                    _orbState.value = OrbState.STANDBY
+                    _liveCaption.value = ""
+                    refreshStatusText()
+                    if (wakeWordStore.current().autoRestartAfterWake) {
+                        ensureWakeWordState()
+                    }
+                },
+                onError = { err ->
+                    offlineStt = null
+                    offlineFallbackActive.set(false)
+                    _orbState.value = OrbState.STANDBY
+                    showTransientError(err)
+                    if (wakeWordStore.current().autoRestartAfterWake) {
+                        ensureWakeWordState()
+                    }
+                }
+            )
+            offlineStt = stt
+            stt.startListening(preferences.getLanguage())
+        }
+    }
+
+    private suspend fun executeOfflineOrLocalUtterance(utterance: String): String {
+        val lower = utterance.trim().lowercase()
+        val parsed = CallVoiceCommandParser.parse(utterance)
+        if (parsed != null) {
+            return executeVoiceCallCommand(utterance, userConfirmed = true)
+        }
+        if (lower.contains("flashlight on") || lower.contains("torch on")) {
+            val res = toolDispatcher.dispatch("set_flashlight", JsonObject().apply { addProperty("on", true) }, {})
+            return res.get("message")?.asString ?: "Flashlight on"
+        }
+        if (lower.contains("flashlight off") || lower.contains("torch off")) {
+            val res = toolDispatcher.dispatch("set_flashlight", JsonObject().apply { addProperty("on", false) }, {})
+            return res.get("message")?.asString ?: "Flashlight off"
+        }
+        if (lower.startsWith("open ")) {
+            val app = utterance.trim().substring(5).trim()
+            val res = toolDispatcher.dispatch("open_app", JsonObject().apply { addProperty("app_name", app) }, {})
+            return res.get("message")?.asString ?: res.get("hint")?.asString ?: "Done"
+        }
+        return if (apiKeyStore.getKey().isBlank()) {
+            "Please add your Gemini API key in Settings for full AI answers."
+        } else {
+            "You are offline right now. Try screen reading, calls, torch, or opening an app."
+        }
+    }
+
+    fun triggerLiveScreenReadFromOverlay() {
+        if (liveSessionActive && liveSession.isActive()) {
+            liveSession.sendUserPrompt("Call read_screen right now and read or summarize what is on my screen briefly.")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            _orbState.value = OrbState.THINKING
+            refreshStatusText()
+            val res = toolDispatcher.dispatch(
+                "read_screen",
+                JsonObject().apply { addProperty("mode", "summary") },
+                {}
+            )
+            val ok = res.get("ok")?.asBoolean == true
+            val summary = if (ok) {
+                val app = res.get("app")?.asString.orEmpty()
+                val content = res.get("content")?.asString.orEmpty().take(360)
+                if (app.isNotBlank()) "$app: $content" else content
+            } else {
+                res.get("hint")?.asString ?: "Turn on Accessibility to read screen."
+            }
+            _liveCaption.value = "cailin: $summary"
+            getOrCreateOfflineTts().speakSegment(summary, flushQueue = true)
+        }
     }
 
     fun startWakeWordTest(
@@ -404,6 +571,7 @@ class CailinController private constructor(context: Context) {
     fun updateVoiceSpeedAndPitch(speed: Float? = null, pitch: Float? = null) {
         if (speed != null) preferences.setVoiceSpeed(speed)
         if (pitch != null) preferences.setVoicePitch(pitch)
+        offlineTts?.setBaseVoiceSettings(preferences.getVoiceSpeed(), preferences.getVoicePitch())
     }
 
     fun hasMicPermission(): Boolean = ContextCompat.checkSelfPermission(
@@ -412,12 +580,17 @@ class CailinController private constructor(context: Context) {
     ) == PackageManager.PERMISSION_GRANTED
 
     fun ensureWakeWordState() {
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
+            // Unpack/load Vosk model off micTransitionLock so tap-to-talk never blocks during first-run copy.
+            if (!VoskModelLoader.isLoaded() && preferences.isWakeWordEnabled() && hasMicPermission()) {
+                VoskModelLoader.load(appContext)
+            }
             synchronized(micTransitionLock) {
                 val ctrl = accessibilityStateManager.controlState.value
                 val pauseForCall = callStateManager.isCallActiveOrRinging() &&
                     ctrl.duringCallVoicePolicy == DuringCallVoicePolicy.PAUSE_ALL_VOICE
                 if (liveSessionActive ||
+                    offlineFallbackActive.get() ||
                     equalAiCallSession.isActive() ||
                     !preferences.isWakeWordEnabled() ||
                     !hasMicPermission() ||
@@ -621,6 +794,10 @@ class CailinController private constructor(context: Context) {
         _taskActive.value = false
         refreshStatusText()
         scope.launch(Dispatchers.IO) {
+            offlineStt?.stopListening()
+            offlineStt = null
+            offlineTts?.interrupt()
+            offlineFallbackActive.set(false)
             liveSession.requestStop()
             synchronized(micTransitionLock) {
                 liveSessionActive = false
@@ -738,6 +915,22 @@ class CailinController private constructor(context: Context) {
                     )
                 }
                 "Opening $mode camera"
+            }
+            CallVoiceActionType.READ_SCREEN -> {
+                val res = kotlinx.coroutines.runBlocking {
+                    toolDispatcher.dispatch(
+                        "read_screen",
+                        JsonObject().apply { addProperty("mode", "summary") },
+                        {}
+                    )
+                }
+                if (res.get("ok")?.asBoolean == true) {
+                    val app = res.get("app")?.asString.orEmpty()
+                    val content = res.get("content")?.asString.orEmpty().take(420)
+                    if (app.isNotBlank()) "$app: $content" else content
+                } else {
+                    res.get("hint")?.asString ?: "Enable Accessibility to read screen."
+                }
             }
         }
     }
@@ -1025,10 +1218,12 @@ class CailinController private constructor(context: Context) {
     }
 
     fun toggleSessionOnOrbTap() {
-        if (liveSessionActive || liveSessionTransitionPending.get()) {
+        if (liveSessionActive || liveSessionTransitionPending.get() || offlineFallbackActive.get()) {
             stopActiveSessionAndTasks()
-        } else {
+        } else if (apiKeyStore.getKey().isNotBlank() && networkMonitor.isOnline.value) {
             startLiveSession()
+        } else {
+            runOfflineWakeFallback(null)
         }
     }
 

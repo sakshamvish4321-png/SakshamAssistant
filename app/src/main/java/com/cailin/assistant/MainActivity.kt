@@ -199,6 +199,7 @@ class MainActivity : FragmentActivity() {
             val maskedKey by controller.apiKeyStore.maskedKey.collectAsState()
             val hasVoicePrint by controller.voicePrintStore.hasVoicePrint.collectAsState()
             val voiceMatchEnabled by controller.voicePrintStore.voiceMatchEnabled.collectAsState()
+            val wakeGuardEnabled by controller.voicePrintStore.wakeGuardEnabled.collectAsState()
             val voiceMatchThreshold by controller.voicePrintStore.threshold.collectAsState()
             val orbState by controller.orbState.collectAsState()
             val audioLevel by controller.audioLevel.collectAsState()
@@ -302,9 +303,18 @@ class MainActivity : FragmentActivity() {
             }
 
             val lockscreenAssist by lockscreenAssistActiveState
+            var lockscreenSawActiveSession by remember { mutableStateOf(false) }
             LaunchedEffect(orbState, lockscreenAssist) {
-                if (lockscreenAssist && orbState == OrbState.STANDBY) {
+                if (!lockscreenAssist) {
+                    lockscreenSawActiveSession = false
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else if (orbState != OrbState.STANDBY) {
+                    lockscreenSawActiveSession = true
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else if (lockscreenSawActiveSession) {
+                    lockscreenSawActiveSession = false
                     lockscreenAssistActiveState.value = false
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     applyLockscreenDisplay(false)
                 }
             }
@@ -314,7 +324,7 @@ class MainActivity : FragmentActivity() {
                 themePreset = personalization.themePreset,
                 customAccentHex = personalization.customAccentHex
             ) {
-                if (isLocked) {
+                if (isLocked && !lockscreenAssist) {
                     BiometricLockOverlay(
                         errorText = lockError,
                         onUnlockClick = { promptUnlockApp() }
@@ -431,6 +441,7 @@ class MainActivity : FragmentActivity() {
                                     darkTheme = darkTheme,
                                     hasVoicePrint = hasVoicePrint,
                                     voiceMatchEnabled = voiceMatchEnabled,
+                                    wakeGuardEnabled = wakeGuardEnabled,
                                     hasMicPermission = { hasPermission(Manifest.permission.RECORD_AUDIO) },
                                     isAccessibilityConnected = {
                                         CailinAccessibilityService.isConnected()
@@ -476,6 +487,9 @@ class MainActivity : FragmentActivity() {
                                     },
                                     onToggleVoiceMatch = { enabled ->
                                         controller.setVoiceMatchEnabled(enabled)
+                                    },
+                                    onToggleWakeGuard = { enabled ->
+                                        controller.voicePrintStore.setWakeGuardEnabled(enabled)
                                     },
                                     voiceMatchThreshold = voiceMatchThreshold,
                                     onChangeVoiceMatchThreshold = { controller.voicePrintStore.setThreshold(it) },
@@ -737,6 +751,7 @@ class MainActivity : FragmentActivity() {
                                         controller.restartWakeWordEngine()
                                     },
                                     onToggleWakeSound = { controller.wakeWordStore.setPlayActivationSound(it) },
+                                    onToggleAutoRestartAfterWake = { controller.wakeWordStore.setAutoRestartAfterWake(it) },
                                     onStartWakeTest = { phrases, onHeard, onMatch, onErr ->
                                         controller.startWakeWordTest(phrases, onHeard, onMatch, onErr)
                                     },
@@ -907,7 +922,13 @@ class MainActivity : FragmentActivity() {
         openWorkspaceFromShare.value = true
     }
 
+    override fun onPause() {
+        controller.isUiInForeground = false
+        super.onPause()
+    }
+
     override fun onStop() {
+        controller.isUiInForeground = false
         super.onStop()
         if (!biometricInFlight) {
             backgroundTimestampMs.longValue = System.currentTimeMillis()
@@ -916,6 +937,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        controller.isUiInForeground = true
         controller.accessibilityStateManager.refreshAccessibilityStatus("activity_resume")
         controller.callStateManager.refreshPermissionsAndRegisterTelephony()
         hasScreeningRoleState.value = CailinCallScreeningService.isCallScreeningRoleHeld(this)

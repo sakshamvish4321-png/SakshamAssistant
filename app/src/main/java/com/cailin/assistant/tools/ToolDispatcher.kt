@@ -159,6 +159,7 @@ class ToolDispatcher(
         onVoiceSwitchRequested: (String) -> Unit
     ): JsonObject = when (name) {
         "inspect_screen" -> screenActions.inspectScreen()
+        "read_screen" -> screenActions.readScreen(args.str("mode", "summary"))
         "tap" -> screenActions.tap(
             number = args.int("number", -1),
             label = args.str("label"),

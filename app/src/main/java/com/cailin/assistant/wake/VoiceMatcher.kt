@@ -27,8 +27,8 @@ data class VoiceMatchResult(
 
 /**
  * Pure-Kotlin offline speaker verification using MFCC (c1..c13 mean + std)
- * over voiced 16 kHz PCM frames and cosine similarity against the enrolled
- * voiceprint in VoicePrintStore.
+ * over voiced 16 kHz PCM frames, click-resilient gain normalization, and
+ * multi-template + centroid cosine similarity against VoicePrintStore.
  */
 class VoiceMatcher(private val store: VoicePrintStore) {
 
@@ -42,7 +42,7 @@ class VoiceMatcher(private val store: VoicePrintStore) {
             for (i in 0 until dim) avg[i] += emb[i]
         }
         val normalized = l2Normalize(avg) ?: return false
-        store.saveEmbedding(normalized, enableUnlock = true)
+        store.saveTemplates(embeddings, normalized, enableUnlock = true)
         return true
     }
 
@@ -63,7 +63,14 @@ class VoiceMatcher(private val store: VoicePrintStore) {
                 hasVoicePrint = true,
                 speechDetected = false
             )
-        val similarity = cosineSimilarity(enrolled, probe)
+        val centroidSim = cosineSimilarity(enrolled, probe)
+        val templates = store.getTemplates()
+        val similarity = if (templates.isNotEmpty()) {
+            val bestTemplate = templates.maxOf { cosineSimilarity(it, probe) }
+            (centroidSim * 0.60f + bestTemplate * 0.40f).coerceIn(-1f, 1f)
+        } else {
+            centroidSim
+        }
         val matched = similarity >= store.getThreshold()
         return VoiceMatchResult(
             matched = matched,
@@ -78,7 +85,9 @@ class VoiceMatcher(private val store: VoicePrintStore) {
         val sampleCount = pcmBytes.size / 2
         val raw = FloatArray(sampleCount)
         var meanDc = 0.0
-        var maxAbs = 0f
+        val samplePeaks = FloatArray((sampleCount + 159) / 160)
+        var peakIdx = 0
+        var blockMax = 0f
         for (i in 0 until sampleCount) {
             val lo = pcmBytes[i * 2].toInt() and 0xFF
             val hi = pcmBytes[i * 2 + 1].toInt()
@@ -86,13 +95,23 @@ class VoiceMatcher(private val store: VoicePrintStore) {
             raw[i] = v
             meanDc += v
             val a = abs(v)
-            if (a > maxAbs) maxAbs = a
+            if (a > blockMax) blockMax = a
+            if ((i + 1) % 160 == 0 || i == sampleCount - 1) {
+                if (peakIdx < samplePeaks.size) {
+                    samplePeaks[peakIdx++] = blockMax
+                }
+                blockMax = 0f
+            }
         }
-        if (maxAbs < 0.004f) return null
+        val sortedPeaks = samplePeaks.copyOf(peakIdx).apply { sort() }
+        if (sortedPeaks.isEmpty()) return null
+        // Use 95th-percentile block peak so single AudioRecord click transients don't crush gain.
+        val refPeak = sortedPeaks[(sortedPeaks.size * 0.95f).toInt().coerceIn(0, sortedPeaks.lastIndex)]
+        if (refPeak < 0.003f) return null
         val dc = (meanDc / sampleCount).toFloat()
-        val normGain = if (maxAbs > 0.004f) (0.85f / maxAbs).coerceAtMost(25f) else 1f
+        val normGain = (0.75f / refPeak).coerceIn(1f, 32f)
         for (i in 0 until sampleCount) {
-            raw[i] = (raw[i] - dc) * normGain
+            raw[i] = ((raw[i] - dc) * normGain).coerceIn(-1f, 1f)
         }
 
         // Pre-emphasis filter
@@ -121,9 +140,9 @@ class VoiceMatcher(private val store: VoicePrintStore) {
 
         val sorted = frameEnergies.sorted()
         val noiseFloor = sorted[(sorted.size * 0.2f).toInt().coerceIn(0, sorted.lastIndex)]
-        val peakEnergy = sorted.last()
-        if (peakEnergy < 0.010f) return null
-        val energyThreshold = max(0.006f, max(noiseFloor * 1.8f, peakEnergy * 0.10f))
+        val peakEnergy = sorted[(sorted.size * 0.95f).toInt().coerceIn(0, sorted.lastIndex)]
+        if (peakEnergy < 0.008f) return null
+        val energyThreshold = max(0.005f, max(noiseFloor * 1.65f, peakEnergy * 0.09f))
 
         val voicedMfccs = mutableListOf<FloatArray>()
         val fftRe = FloatArray(FFT_SIZE)
@@ -332,6 +351,7 @@ class VoiceMatcher(private val store: VoicePrintStore) {
                 MediaRecorder.AudioSource.MIC
             )
             var record: AudioRecord? = null
+            var usedSource = MediaRecorder.AudioSource.VOICE_RECOGNITION
             for (src in sources) {
                 val candidate = runCatching {
                     AudioRecord(
@@ -346,6 +366,7 @@ class VoiceMatcher(private val store: VoicePrintStore) {
                     runCatching { candidate.startRecording() }
                     if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         record = candidate
+                        usedSource = src
                         break
                     }
                 }
@@ -353,7 +374,7 @@ class VoiceMatcher(private val store: VoicePrintStore) {
                 candidate.release()
             }
             val activeRecord = record ?: return null
-            val ns = if (NoiseSuppressor.isAvailable()) {
+            val ns = if (usedSource == MediaRecorder.AudioSource.MIC && NoiseSuppressor.isAvailable()) {
                 runCatching { NoiseSuppressor.create(activeRecord.audioSessionId)?.apply { enabled = true } }.getOrNull()
             } else null
 

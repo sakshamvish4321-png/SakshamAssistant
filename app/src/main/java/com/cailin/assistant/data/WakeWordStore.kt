@@ -9,7 +9,7 @@ import java.util.UUID
 
 enum class WakeListeningMode(val label: String, val yieldMs: Long) {
     ALWAYS_ON("always-on", 0L),
-    LOW_POWER("low-power", 25L),
+    LOW_POWER("low-power", 20L),
     TAP_ONLY("tap-only", -1L)
 }
 
@@ -23,14 +23,16 @@ data class WakeWordEntry(
 
 data class WakeWordConfig(
     val entries: List<WakeWordEntry> = defaultEntries(),
-    val sensitivity: Float = 0.72f,
+    val sensitivity: Float = 0.78f,
     val language: String = "auto",
     val listeningMode: WakeListeningMode = WakeListeningMode.ALWAYS_ON,
-    val playActivationSound: Boolean = true
+    val playActivationSound: Boolean = true,
+    val autoRestartAfterWake: Boolean = true
 ) {
     companion object {
         fun defaultEntries(): List<WakeWordEntry> = listOf(
             WakeWordEntry(id = "ww_hey", phrase = "hey cailin", enabled = true, isDefault = true),
+            WakeWordEntry(id = "ww_ok", phrase = "ok cailin", enabled = true, isDefault = false),
             WakeWordEntry(id = "ww_hi", phrase = "hi cailin", enabled = true, isDefault = false),
             WakeWordEntry(id = "ww_hello", phrase = "hello cailin", enabled = true, isDefault = false)
         )
@@ -39,7 +41,7 @@ data class WakeWordConfig(
 
 /**
  * Encrypted persistent store for multiple & custom wake words, sensitivity,
- * language selection, listening mode, and activation sound preference.
+ * language selection, listening mode, activation sound, and auto-restart preference.
  */
 class WakeWordStore(private val vault: EncryptedVault) {
 
@@ -127,6 +129,11 @@ class WakeWordStore(private val vault: EncryptedVault) {
         _config.value = _config.value.copy(playActivationSound = enabled)
     }
 
+    fun setAutoRestartAfterWake(enabled: Boolean) {
+        vault.putBoolean(KEY_AUTO_RESTART, enabled)
+        _config.value = _config.value.copy(autoRestartAfterWake = enabled)
+    }
+
     fun getActivePhrases(): List<String> {
         val enabled = _config.value.entries.filter { it.enabled }.map { it.phrase }
         if (enabled.isEmpty()) return emptyList()
@@ -159,10 +166,11 @@ class WakeWordStore(private val vault: EncryptedVault) {
 
         return WakeWordConfig(
             entries = entries,
-            sensitivity = vault.getFloat(KEY_SENSITIVITY, 0.72f).coerceIn(0.30f, 1.0f),
+            sensitivity = vault.getFloat(KEY_SENSITIVITY, 0.78f).coerceIn(0.30f, 1.0f),
             language = vault.getString(KEY_LANGUAGE, "auto"),
             listeningMode = mode,
-            playActivationSound = vault.getBoolean(KEY_ACTIVATION_SOUND, true)
+            playActivationSound = vault.getBoolean(KEY_ACTIVATION_SOUND, true),
+            autoRestartAfterWake = vault.getBoolean(KEY_AUTO_RESTART, true)
         )
     }
 
@@ -172,6 +180,7 @@ class WakeWordStore(private val vault: EncryptedVault) {
         private const val KEY_LANGUAGE = "ww_language"
         private const val KEY_LISTENING_MODE = "ww_listening_mode"
         private const val KEY_ACTIVATION_SOUND = "ww_activation_sound"
+        private const val KEY_AUTO_RESTART = "ww_auto_restart"
 
         fun sanitizePhrase(raw: String): String = PersonalizationStore.sanitizeWakePhrase(raw)
     }

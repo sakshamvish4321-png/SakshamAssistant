@@ -4,19 +4,26 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.Settings
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.cailin.assistant.data.DiagnosticLogger
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 data class UiChangeEvent(
     val packageName: String = "",
@@ -25,8 +32,9 @@ data class UiChangeEvent(
 )
 
 /**
- * AccessibilityService providing a dedicated HandlerThread for ScreenInspector
- * and screen actions. Never reads or stores content unless a tool explicitly asks.
+ * AccessibilityService providing a dedicated HandlerThread for ScreenInspector,
+ * live fast screen reading, ML Kit OCR screenshot fallback, and screen actions.
+ * Never reads or stores content unless a tool explicitly asks.
  * Never calls disableSelf() during stop/pause assistant actions.
  */
 class CailinAccessibilityService : AccessibilityService() {
@@ -35,6 +43,9 @@ class CailinAccessibilityService : AccessibilityService() {
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
 
     @Volatile
     var foregroundPackage: String = ""
@@ -125,9 +136,10 @@ class CailinAccessibilityService : AccessibilityService() {
      * Resolves the best available active window root, falling back to interactive
      * windows when rootInActiveWindow is transiently null during UI transitions.
      */
-    fun findActiveRoot(): AccessibilityNodeInfo? {
+    fun findActiveRoot(preferNonSelf: Boolean = false): AccessibilityNodeInfo? {
         val directRoot = runCatching { rootInActiveWindow }.getOrNull()
-        if (directRoot != null) {
+        val directPkg = runCatching { directRoot?.packageName?.toString() }.getOrNull().orEmpty()
+        if (directRoot != null && (!preferNonSelf || directPkg != packageName)) {
             runCatching { directRoot.refresh() }
             val hasChildren = runCatching { directRoot.childCount > 0 }.getOrDefault(false)
             if (hasChildren) {
@@ -140,6 +152,8 @@ class CailinAccessibilityService : AccessibilityService() {
             .filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
             .sortedByDescending { win ->
                 var score = 0
+                val rootPkg = runCatching { win.root?.packageName?.toString() }.getOrNull().orEmpty()
+                if (preferNonSelf && rootPkg == packageName) score -= 20
                 if (win.isActive) score += 10
                 if (win.isFocused) score += 8
                 when (win.type) {
@@ -160,6 +174,62 @@ class CailinAccessibilityService : AccessibilityService() {
             }
         }
         return directRoot
+    }
+
+    /**
+     * Android 11+ fast in-memory screenshot + ML Kit OCR fallback for image/canvas/PDF screens.
+     */
+    fun captureScreenshotOcrBlocking(timeoutMs: Long = 1_600L): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return ""
+        val latch = CountDownLatch(1)
+        val ocrResult = AtomicReference("")
+        val executor = java.util.concurrent.Executor { runnable -> mainHandler.post(runnable) }
+
+        val started = runCatching {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                executor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        var hardwareBmp: Bitmap? = null
+                        var softBmp: Bitmap? = null
+                        try {
+                            val buffer = screenshot.hardwareBuffer
+                            val colorSpace = screenshot.colorSpace
+                            hardwareBmp = Bitmap.wrapHardwareBuffer(buffer, colorSpace)
+                            buffer.close()
+                            if (hardwareBmp != null) {
+                                softBmp = hardwareBmp.copy(Bitmap.Config.ARGB_8888, false)
+                                val image = InputImage.fromBitmap(softBmp ?: hardwareBmp, 0)
+                                textRecognizer.process(image)
+                                    .addOnSuccessListener { result ->
+                                        ocrResult.set(result.text.orEmpty().trim())
+                                        latch.countDown()
+                                    }
+                                    .addOnFailureListener {
+                                        latch.countDown()
+                                    }
+                            } else {
+                                latch.countDown()
+                            }
+                        } catch (_: Throwable) {
+                            latch.countDown()
+                        } finally {
+                            runCatching { hardwareBmp?.recycle() }
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        latch.countDown()
+                    }
+                }
+            )
+            true
+        }.getOrDefault(false)
+
+        if (!started) return ""
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        return ocrResult.get()
     }
 
     fun <T> runOnWorkerBlocking(timeoutMs: Long = 2_500L, block: () -> T): T? {

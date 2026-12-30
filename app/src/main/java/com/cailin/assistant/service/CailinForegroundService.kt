@@ -1,18 +1,22 @@
 package com.cailin.assistant.service
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.cailin.assistant.MainActivity
@@ -24,21 +28,38 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
  * Foreground microphone service holding a PARTIAL_WAKE_LOCK so offline wake word
- * stays active with the screen off. Shows a Stop action while phone tasks run.
+ * stays active with the screen off, monitors screen lock/unlock broadcasts, and runs
+ * a self-healing wake watchdog so hands-free listening auto-restarts reliably.
  */
 class CailinForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wakeLock: PowerManager.WakeLock? = null
     private var observerJob: Job? = null
+    private var watchdogJob: Job? = null
+    private var screenReceiverRegistered = false
     private lateinit var controller: CailinController
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_SCREEN_ON ||
+                action == Intent.ACTION_SCREEN_OFF ||
+                action == Intent.ACTION_USER_PRESENT
+            ) {
+                controller.ensureWakeWordState()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -71,11 +92,22 @@ class CailinForegroundService : Service() {
         _running.value = true
         DiagnosticLogger.log("Service", "CailinForegroundService started")
 
+        registerScreenReceiver()
+
         observerJob = scope.launch {
             controller.taskActive.collect { active ->
                 updateNotification(active)
             }
         }
+
+        // Self-healing watchdog: keeps wake word alive across OEM audio focus steals & screen transitions.
+        watchdogJob = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(3_000L)
+                controller.ensureWakeWordState()
+            }
+        }
+
         controller.ensureWakeWordState()
     }
 
@@ -94,7 +126,9 @@ class CailinForegroundService : Service() {
     override fun onDestroy() {
         _running.value = false
         DiagnosticLogger.log("Service", "CailinForegroundService stopped")
+        watchdogJob?.cancel()
         observerJob?.cancel()
+        unregisterScreenReceiver()
         controller.shutdownWakeWord()
         releaseWakeLock()
         scope.cancel()
@@ -102,6 +136,30 @@ class CailinForegroundService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(screenStateReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!screenReceiverRegistered) return
+        runCatching { unregisterReceiver(screenStateReceiver) }
+        screenReceiverRegistered = false
+    }
 
     private fun createChannel() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -232,19 +290,25 @@ class CailinForegroundService : Service() {
 
         /**
          * Wakes the display and brings Cailin's Sakura Orb over the lock screen
-         * when activated hands-free while locked.
+         * when activated hands-free while locked. Uses timed wake lock + FullScreenIntent
+         * backup so Android 10-15 background activity launch restrictions never block it.
          */
         @Suppress("DEPRECATION")
         fun wakeLockScreenUi(context: Context) {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            val screenWake = runCatching {
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            val wasScreenOff = !pm.isInteractive
+            val canOverlay = Settings.canDrawOverlays(context)
+
+            // Timed wake lock keeps screen awake until MainActivity renders on lockscreen.
+            runCatching {
                 pm.newWakeLock(
                     PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
                         PowerManager.ACQUIRE_CAUSES_WAKEUP or
                         PowerManager.ON_AFTER_RELEASE,
                     "Cailin::LockScreenWake"
                 ).apply { acquire(5_000L) }
-            }.getOrNull()
+            }
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 action = CailinConstants.ACTION_LOCKSCREEN_ASSIST
@@ -255,12 +319,18 @@ class CailinForegroundService : Service() {
                 )
             }
 
-            val directStarted = runCatching {
-                context.startActivity(launchIntent)
-                true
-            }.getOrDefault(false)
+            val directAttempted = if (canOverlay || !wasScreenOff) {
+                runCatching {
+                    context.startActivity(launchIntent)
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
+            }
 
-            if (!directStarted) {
+            // Always post FullScreenIntent fallback when screen was off or overlay permission is off,
+            // because Android 10+ silently ignores background startActivity without throwing.
+            if (wasScreenOff || !canOverlay || km.isKeyguardLocked || !directAttempted) {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val wakeChannelId = "cailin_lock_wake_channel"
                 val ch = NotificationChannel(
@@ -281,17 +351,14 @@ class CailinForegroundService : Service() {
                 val notif = NotificationCompat.Builder(context, wakeChannelId)
                     .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle("Cailin Listening")
-                    .setContentText("Tap to view Cailin")
+                    .setContentText("Tap to talk to Cailin")
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_CALL)
                     .setFullScreenIntent(fullIntent, true)
-                    .setTimeoutAfter(4_000L)
+                    .setTimeoutAfter(4_500L)
                     .setAutoCancel(true)
                     .build()
                 nm.notify(1010, notif)
-            }
-            runCatching {
-                if (screenWake?.isHeld == true) screenWake.release()
             }
         }
     }
