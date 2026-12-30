@@ -125,7 +125,13 @@ class OtaUpdateCoordinator(
                 }
 
                 store.recordCheckTimestamp()
+                val previousSha = store.latestManifest.value?.sha256.orEmpty()
                 val manifest = outcome.manifest
+                if (manifest != null && previousSha.isNotBlank() &&
+                    !previousSha.equals(manifest.sha256, ignoreCase = true)
+                ) {
+                    downloadManager.cleanupCache()
+                }
                 store.saveManifest(manifest)
                 _updateAvailable.value = outcome.updateAvailable
                 _mandatoryUpdate.value = outcome.mandatory

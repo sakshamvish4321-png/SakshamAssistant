@@ -50,11 +50,17 @@ class ApkDownloadManager(
         return dir
     }
 
-    fun getVerifiedApkFile(manifest: UpdateManifest): File =
-        File(getDownloadDirectory(), "cailin-v${manifest.latestVersionCode}.apk")
+    fun getVerifiedApkFile(manifest: UpdateManifest): File {
+        val tag = manifest.sha256.trim().lowercase().take(8)
+        val suffix = if (tag.isNotBlank()) "-$tag" else ""
+        return File(getDownloadDirectory(), "cailin-v${manifest.latestVersionCode}$suffix.apk")
+    }
 
-    fun getPartialApkFile(manifest: UpdateManifest): File =
-        File(getDownloadDirectory(), "cailin-v${manifest.latestVersionCode}.apk.part")
+    fun getPartialApkFile(manifest: UpdateManifest): File {
+        val tag = manifest.sha256.trim().lowercase().take(8)
+        val suffix = if (tag.isNotBlank()) "-$tag" else ""
+        return File(getDownloadDirectory(), "cailin-v${manifest.latestVersionCode}$suffix.apk.part")
+    }
 
     fun isOnWifi(): Boolean {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -149,6 +155,14 @@ class ApkDownloadManager(
         downloadJob = scope.launch(Dispatchers.IO) {
             val finalFile = getVerifiedApkFile(manifest)
             val partFile = getPartialApkFile(manifest)
+            // Remove stale cached/partial APKs from earlier builds or different checksums.
+            runCatching {
+                getDownloadDirectory().listFiles()?.forEach { file ->
+                    if (file.name != finalFile.name && file.name != partFile.name) {
+                        file.delete()
+                    }
+                }
+            }
             var existingBytes = if (partFile.exists()) partFile.length() else 0L
 
             _state.value = UpdateDownloadState(
@@ -162,23 +176,34 @@ class ApkDownloadManager(
             )
 
             try {
-                val reqBuilder = Request.Builder()
-                    .url(downloadUrl)
-                    .header("User-Agent", "Cailin-Android-Updater")
-                if (useApiAsset) {
-                    reqBuilder.header("Accept", "application/octet-stream")
-                    reqBuilder.header("Authorization", "Bearer $cleanToken")
-                } else if (cleanToken.isNotBlank() &&
-                    (downloadUrl.contains("github.com") || downloadUrl.contains("githubusercontent.com"))
-                ) {
-                    reqBuilder.header("Authorization", "Bearer $cleanToken")
-                }
-                if (existingBytes > 0L) {
-                    reqBuilder.header("Range", "bytes=$existingBytes-")
+                fun buildRequest(rangeStartBytes: Long): Request {
+                    val reqBuilder = Request.Builder()
+                        .url(downloadUrl)
+                        .header("User-Agent", "Cailin-Android-Updater")
+                    if (useApiAsset) {
+                        reqBuilder.header("Accept", "application/octet-stream")
+                        reqBuilder.header("Authorization", "Bearer $cleanToken")
+                    } else if (cleanToken.isNotBlank() &&
+                        (downloadUrl.contains("github.com") || downloadUrl.contains("githubusercontent.com"))
+                    ) {
+                        reqBuilder.header("Authorization", "Bearer $cleanToken")
+                    }
+                    if (rangeStartBytes > 0L) {
+                        reqBuilder.header("Range", "bytes=$rangeStartBytes-")
+                    }
+                    return reqBuilder.build()
                 }
 
-                client.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (!resp.isSuccessful && resp.code != 416) {
+                var response = client.newCall(buildRequest(existingBytes)).execute()
+                if (response.code == 416 && existingBytes > 0L) {
+                    response.close()
+                    partFile.delete()
+                    existingBytes = 0L
+                    response = client.newCall(buildRequest(0L)).execute()
+                }
+
+                response.use { resp ->
+                    if (!resp.isSuccessful) {
                         val hint = when (resp.code) {
                             404 -> "Download failed (HTTP 404). Private repos require a GitHub Token in Update Settings."
                             401, 403 -> "Download unauthorized (HTTP ${resp.code}). Verify GitHub Token permissions."
@@ -272,6 +297,7 @@ class ApkDownloadManager(
                     val verification = ApkSecurityVerifier.verifyApkFile(appContext, finalFile, manifest)
                     if (!verification.ok) {
                         finalFile.delete()
+                        partFile.delete()
                         DiagnosticLogger.log("OTA", "Verification rejected APK: ${verification.errorReason}")
                         _state.value = UpdateDownloadState(
                             status = UpdateTransferStatus.FAILED,

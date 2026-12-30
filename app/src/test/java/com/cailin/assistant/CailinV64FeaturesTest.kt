@@ -107,4 +107,32 @@ class CailinV64FeaturesTest {
         assertTrue(VersionManager.compareSemanticVersions("6.4.0", "6.3.0") > 0)
         assertFalse(VersionManager.compareSemanticVersions("6.4.0", "6.4.0") != 0)
     }
+
+    @Test
+    fun apkSecurityVerifierAcceptsMatchingShaAndCertAndRejectsMismatch() {
+        val valid = com.cailin.assistant.update.ApkSecurityVerifier.verifyMetadata(
+            computedSha256 = "abc123",
+            expectedSha256 = "ABC123",
+            candidatePackageName = "com.cailin.assistant",
+            installedPackageName = "com.cailin.assistant",
+            candidateVersionCode = 14L,
+            installedVersionCode = 13L,
+            candidateCerts = listOf("d8b19947"),
+            installedCerts = listOf("D8:B1:99:47")
+        )
+        assertTrue(valid.ok)
+
+        val badSha = com.cailin.assistant.update.ApkSecurityVerifier.verifyMetadata(
+            computedSha256 = "deadbeef",
+            expectedSha256 = "abc123",
+            candidatePackageName = "com.cailin.assistant",
+            installedPackageName = "com.cailin.assistant",
+            candidateVersionCode = 14L,
+            installedVersionCode = 13L,
+            candidateCerts = listOf("d8b19947"),
+            installedCerts = listOf("d8b19947")
+        )
+        assertFalse(badSha.ok)
+        assertFalse(badSha.sha256Matched)
+    }
 }
