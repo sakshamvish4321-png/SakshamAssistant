@@ -19,12 +19,13 @@ import org.junit.Test
 class CailinV64FeaturesTest {
 
     @Test
-    fun wakeWordDefaultsIncludeOkCailinAndAutoRestart() {
+    fun wakeWordDefaultsIncludeHeyCailinOnlyEnabledAndAutoRestart() {
         val cfg = WakeWordConfig()
         assertTrue(cfg.autoRestartAfterWake)
-        val phrases = cfg.entries.filter { it.enabled }.map { it.phrase }
-        assertTrue(phrases.contains("hey cailin"))
-        assertTrue(phrases.contains("ok cailin"))
+        val enabledPhrases = cfg.entries.filter { it.enabled }.map { it.phrase }
+        assertEquals(listOf("hey cailin"), enabledPhrases)
+        val allPhrases = cfg.entries.map { it.phrase }
+        assertTrue(allPhrases.contains("ok cailin"))
     }
 
     @Test

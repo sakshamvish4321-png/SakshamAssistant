@@ -56,13 +56,18 @@ class VoiceMatcher(private val store: VoicePrintStore) {
                 hasVoicePrint = false,
                 speechDetected = false
             )
-        val probe = extractEmbedding(pcmBytes)
-            ?: return VoiceMatchResult(
-                matched = false,
-                score = 0f,
-                hasVoicePrint = true,
-                speechDetected = false
-            )
+        // Focus on the trailing 1.4s of a wake ring-buffer snapshot first so earlier room noise doesn't dilute the wake phrase.
+        val probe = if (pcmBytes.size > FOCUSED_WAKE_BYTES) {
+            val tail = pcmBytes.copyOfRange(pcmBytes.size - FOCUSED_WAKE_BYTES, pcmBytes.size)
+            extractEmbedding(tail) ?: extractEmbedding(pcmBytes)
+        } else {
+            extractEmbedding(pcmBytes)
+        } ?: return VoiceMatchResult(
+            matched = false,
+            score = 0f,
+            hasVoicePrint = true,
+            speechDetected = false
+        )
         val centroidSim = cosineSimilarity(enrolled, probe)
         val templates = store.getTemplates()
         val similarity = if (templates.isNotEmpty()) {
@@ -284,6 +289,7 @@ class VoiceMatcher(private val store: VoicePrintStore) {
         private const val NUM_MEL_FILTERS = 26
         private const val NUM_MFCC = 13
         private const val MIN_VOICED_FRAMES = 7
+        private const val FOCUSED_WAKE_BYTES = SAMPLE_RATE * 2 * 14 / 10 // 1.4s trailing wake window
 
         private val HAMMING_WINDOW: FloatArray by lazy {
             FloatArray(FRAME_SIZE) { n ->

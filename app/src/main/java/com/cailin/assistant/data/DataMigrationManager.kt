@@ -20,7 +20,7 @@ data class MigrationOutcome(
  */
 object DataMigrationManager {
 
-    const val CURRENT_SCHEMA_VERSION = 6
+    const val CURRENT_SCHEMA_VERSION = 7
     private const val PREFS_NAME = "cailin_migration_meta"
     private const val KEY_SCHEMA_VERSION = "schema_version"
     private const val KEY_LAST_APP_VERSION_CODE = "last_app_version_code"
@@ -64,6 +64,10 @@ object DataMigrationManager {
                 // Deduplicate notes & verify preferences remain intact.
                 callNotesStore.deduplicateAndPreserve()
                 preferences.getVoice()
+            }
+            if (prevSchema in 1..6) {
+                // v6.5.0: enforce strict "Hey Cailin"-only default wake word on upgrade from v6.4.0 or earlier.
+                wakeWordStore.enforceHeyCailinOnlyDefaults()
             }
 
             if (prevAppCode in 1L until installed.versionCode) {

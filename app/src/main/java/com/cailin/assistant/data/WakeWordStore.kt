@@ -32,9 +32,9 @@ data class WakeWordConfig(
     companion object {
         fun defaultEntries(): List<WakeWordEntry> = listOf(
             WakeWordEntry(id = "ww_hey", phrase = "hey cailin", enabled = true, isDefault = true),
-            WakeWordEntry(id = "ww_ok", phrase = "ok cailin", enabled = true, isDefault = false),
-            WakeWordEntry(id = "ww_hi", phrase = "hi cailin", enabled = true, isDefault = false),
-            WakeWordEntry(id = "ww_hello", phrase = "hello cailin", enabled = true, isDefault = false)
+            WakeWordEntry(id = "ww_ok", phrase = "ok cailin", enabled = false, isDefault = false),
+            WakeWordEntry(id = "ww_hi", phrase = "hi cailin", enabled = false, isDefault = false),
+            WakeWordEntry(id = "ww_hello", phrase = "hello cailin", enabled = false, isDefault = false)
         )
     }
 }
@@ -134,15 +134,24 @@ class WakeWordStore(private val vault: EncryptedVault) {
         _config.value = _config.value.copy(autoRestartAfterWake = enabled)
     }
 
-    fun getActivePhrases(): List<String> {
-        val enabled = _config.value.entries.filter { it.enabled }.map { it.phrase }
-        if (enabled.isEmpty()) return emptyList()
-        val withCompat = enabled.toMutableList()
-        if (enabled.any { it.contains("cailin") }) {
-            CailinConstants.WAKE_PHRASES.forEach { if (it !in withCompat) withCompat.add(it) }
+    fun enforceHeyCailinOnlyDefaults() {
+        val secondaryDefaultIds = setOf("ww_ok", "ww_hi", "ww_hello")
+        val next = _config.value.entries.map { entry ->
+            when {
+                entry.id == "ww_hey" -> entry.copy(enabled = true, isDefault = true)
+                entry.id in secondaryDefaultIds -> entry.copy(enabled = false, isDefault = false)
+                else -> entry
+            }
         }
-        return withCompat.distinct()
+        saveEntries(next)
     }
+
+    fun getActivePhrases(): List<String> =
+        _config.value.entries
+            .filter { it.enabled }
+            .map { it.phrase.trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .distinct()
 
     private fun saveEntries(list: List<WakeWordEntry>) {
         vault.putString(KEY_ENTRIES_JSON, gson.toJson(list))

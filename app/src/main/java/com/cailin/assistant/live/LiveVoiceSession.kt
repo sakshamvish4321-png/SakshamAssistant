@@ -66,13 +66,15 @@ class LiveVoiceSession(
     private var micRingFilled = 0
 
     private var apiKey: String = ""
+    private var activeModelId: String = CailinConstants.DEFAULT_GEMINI_LIVE_MODEL
+    private var fallbackModelAttempted: Boolean = false
     private var client: GeminiLiveClient? = null
     private var micRecorder: MicRecorder? = null
     private var pcmPlayer: PcmPlayer? = null
     private var watchdogJob: Job? = null
     private var toolJob: Job? = null
 
-    fun start(key: String, initialPrompt: String? = null) {
+    fun start(key: String, initialPrompt: String? = null, playChime: Boolean = true) {
         if (active.getAndSet(true)) return
         apiKey = key.trim()
         if (apiKey.isEmpty()) {
@@ -83,6 +85,8 @@ class LiveVoiceSession(
         }
 
         reconnectAttempts.set(0)
+        fallbackModelAttempted = false
+        activeModelId = CailinConstants.normalizeGeminiLiveModel(liveModelProvider())
         pendingVoiceSwitch.set(null)
         pendingInitialPrompt.set(initialPrompt?.trim()?.takeIf { it.isNotEmpty() })
         resetMicRing()
@@ -97,7 +101,9 @@ class LiveVoiceSession(
         val callOngoing = CallStateManager.get(appContext).isCallActiveOrRinging()
         if (!callOngoing) {
             router.acquire()
-            ChimePlayer.playConnectChime()
+            if (playChime) {
+                ChimePlayer.playConnectChime()
+            }
         }
 
         val player = PcmPlayer(
@@ -198,7 +204,7 @@ class LiveVoiceSession(
             customCommands = personalizationStore.commands.value,
             privateMode = isPrivate
         )
-        val selectedModel = CailinConstants.normalizeGeminiLiveModel(liveModelProvider())
+        val selectedModel = activeModelId
         val silenceMs = if (voicePolicyProvider() == VoiceEnginePolicy.FAST_LIVE) 150 else 220
         val setupPayload = LiveProtocol.buildSetupPayload(
             voiceName = voiceName,
@@ -305,6 +311,9 @@ class LiveVoiceSession(
 
             is LiveEvent.Closed -> {
                 if (closingForSwitch.get()) return
+                if (!setupReady.get() && (event.code == 1007 || event.code == 1008) && tryFallbackModel()) {
+                    return
+                }
                 if (event.code == 1007 || event.code == 1008 || event.code == 1011 || event.code == 1002) {
                     onTransientError("socket ${event.code}")
                     stopInternal(notifyEnded = true)
@@ -318,6 +327,9 @@ class LiveVoiceSession(
             is LiveEvent.Failure -> {
                 if (closingForSwitch.get()) return
                 val msg = event.message
+                if (!setupReady.get() && (msg.contains("404") || msg.contains("400")) && tryFallbackModel()) {
+                    return
+                }
                 if (msg.contains("401") || msg.contains("403") || msg.contains("400")) {
                     onTransientError(msg)
                     stopInternal(notifyEnded = true)
@@ -335,6 +347,23 @@ class LiveVoiceSession(
         client?.close()
         onState(OrbState.THINKING)
         openSocket(nextVoice)
+    }
+
+    private fun tryFallbackModel(): Boolean {
+        if (!active.get() || fallbackModelAttempted) return false
+        val fallback = CailinConstants.GEMINI_LIVE_MODEL_PRESETS.firstOrNull {
+            !it.equals(activeModelId, ignoreCase = true)
+        } ?: return false
+        fallbackModelAttempted = true
+        activeModelId = fallback
+        closingForSwitch.set(true)
+        client?.close()
+        scope.launch(Dispatchers.IO) {
+            if (active.get()) {
+                openSocket(preferences.getVoice())
+            }
+        }
+        return true
     }
 
     private fun tryReconnect(reason: String) {

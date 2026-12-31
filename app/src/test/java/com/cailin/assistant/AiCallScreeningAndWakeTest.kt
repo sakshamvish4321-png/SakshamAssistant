@@ -169,7 +169,7 @@ class AiCallScreeningAndWakeTest {
         assertTrue(raw.contains("\"takeover_screened_call\""))
         assertTrue(raw.contains("\"only_unread\""))
         assertEquals(CallTag.DELIVERY, CallTag.fromLabel("delivery"))
-        assertEquals(listOf(5, 6), DataMigrationManager.planMigrationSteps(4))
+        assertEquals(listOf(5, 6, 7), DataMigrationManager.planMigrationSteps(4))
     }
 
     @Test

@@ -51,12 +51,21 @@ object VoskModelLoader {
             val destDir = File(appContext.filesDir, DEST_DIR_NAME)
             val marker = File(destDir, MARKER_FILE)
 
-            return runCatching {
+            val firstAttempt = runCatching {
                 if (!marker.exists()) {
                     if (destDir.exists()) destDir.deleteRecursively()
                     copyAssetDir(appContext.assets, ASSET_DIR, destDir)
                     marker.createNewFile()
                 }
+                Model(destDir.absolutePath).also { cachedModel = it }
+            }.getOrNull()
+            if (firstAttempt != null) return firstAttempt
+
+            // Self-heal corrupted or partially extracted model directories on retry.
+            return runCatching {
+                if (destDir.exists()) destDir.deleteRecursively()
+                copyAssetDir(appContext.assets, ASSET_DIR, destDir)
+                marker.createNewFile()
                 Model(destDir.absolutePath).also { cachedModel = it }
             }.getOrNull()
         }

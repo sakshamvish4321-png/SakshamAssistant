@@ -94,28 +94,31 @@ class MicRecorder(
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.MIC
         )
-        for (source in sources) {
-            val candidate = runCatching {
-                AudioRecord(
-                    source,
-                    CailinConstants.MIC_SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufferSize
-                )
-            }.getOrNull() ?: continue
+        repeat(3) { attempt ->
+            for (source in sources) {
+                val candidate = runCatching {
+                    AudioRecord(
+                        source,
+                        CailinConstants.MIC_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        bufferSize
+                    )
+                }.getOrNull() ?: continue
 
-            if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                    candidate.release()
+                    continue
+                }
+
+                runCatching { candidate.startRecording() }
+                if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    return candidate
+                }
+                runCatching { candidate.stop() }
                 candidate.release()
-                continue
             }
-
-            runCatching { candidate.startRecording() }
-            if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                return candidate
-            }
-            runCatching { candidate.stop() }
-            candidate.release()
+            if (attempt < 2) runCatching { Thread.sleep(60L) }
         }
         return null
     }

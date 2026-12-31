@@ -52,8 +52,8 @@ object CailinConstants {
     )
     val FEMALE_VOICES = setOf("Kore", "Aoede", "Leda", "Zephyr")
 
-    // Single source of truth for offline wake word phrases.
-    val WAKE_PHRASES = listOf("hey cailin", "ok cailin", "hi cailin", "hello cailin", "cailin")
+    // Single source of truth for default offline wake word phrase ("Hey Cailin" only).
+    val WAKE_PHRASES = listOf("hey cailin")
 
     const val MIC_SAMPLE_RATE = 16_000
     const val PLAYBACK_SAMPLE_RATE = 24_000

@@ -43,22 +43,24 @@ data class WakeMatchResult(
  */
 object WakePhraseMatcher {
 
-    private val wakePrefixes: Set<String> = setOf(
-        "hey", "hi", "high", "hello", "ok", "okay", "a", "eh", "aye", "he", "ye",
-        "oye", "sun", "suno", "soon", "yo", "the", "oh"
-    )
+    private val heyPrimaryPrefixes: Set<String> = setOf("hey", "hay", "ey", "eh", "aye")
+    private val heyWeakPrefixes: Set<String> = setOf("a", "he")
+    private val okPrefixes: Set<String> = setOf("ok", "okay")
+    private val hiPrefixes: Set<String> = setOf("hi", "high")
+    private val helloPrefixes: Set<String> = setOf("hello")
+    private val sunoPrefixes: Set<String> = setOf("suno", "sun", "soon")
 
     private val strongStandaloneCailinAliases: Set<String> = setOf(
-        "cailin", "caitlin", "kaelin", "kalin", "kailin", "cailyn", "caylin",
-        "kaylin", "kaelen", "kaelyn", "katelyn", "katelynn", "kayleen", "keelan", "keelin"
+        "cailin", "cailon", "caitlin", "kaelin", "kalin", "kailin", "cailyn", "caylin",
+        "kaylin", "kaelen", "kaelyn", "katelyn", "katelynn", "kayleen", "keelan", "keelin",
+        "kalon", "kaylon", "caylon", "kaelon", "caelon", "cailan", "kaylan", "caylan",
+        "kaelan", "kailon"
     )
 
     private val prefixCailinTokens: Set<String> = strongStandaloneCailinAliases + setOf(
         "colin", "kellen", "cullen", "kelly", "calling", "carlin", "callum", "kylin",
-        "helen", "ellen", "sailing", "cayenne", "allen", "kyle", "caleb", "kevin", "calvin",
         "kaylen", "kalen", "calen", "killian", "hailey", "haley", "kayla", "kaylee",
-        "celine", "ceiling", "telling", "feeling", "failing", "clean", "cayla", "kylie",
-        "gail", "dale"
+        "celine", "cayla", "kylie"
     )
 
     private val multiTokenCailinSuffixes: List<Pair<String, String>> = listOf(
@@ -66,23 +68,26 @@ object WakePhraseMatcher {
         "kay" to "lynn",
         "kay" to "len",
         "kay" to "leen",
+        "kay" to "lon",
         "cay" to "lin",
         "cay" to "len",
+        "cay" to "lon",
         "k" to "lin",
         "k" to "lynn",
         "k" to "len",
         "k" to "line",
+        "k" to "lon",
         "que" to "lin",
         "c" to "lin",
         "c" to "len",
         "c" to "line",
+        "c" to "lon",
         "call" to "in",
-        "kill" to "in",
-        "tell" to "in"
+        "call" to "on"
     )
 
     private val geminiAliases: Set<String> = setOf(
-        "gemini", "jemini", "jiminy", "germany", "jenny", "jamie"
+        "gemini", "jemini", "jiminy"
     )
 
     private fun phoneticSkeleton(word: String): String = word
@@ -97,14 +102,27 @@ object WakePhraseMatcher {
         .replace("ll", "l")
         .replace("nn", "n")
 
-    private fun isCailinLike(token: String, maxPhoneticDist: Int = 2): Boolean {
+    private fun isCailinLike(token: String, strictOnly: Boolean = false): Boolean {
+        if (token in strongStandaloneCailinAliases) return true
+        if (strictOnly) {
+            return token.length >= 5 && (
+                levenshtein(token, "cailin") <= 1 ||
+                    levenshtein(token, "cailon") <= 1 ||
+                    levenshtein(token, "caitlin") <= 1
+                )
+        }
         if (token in prefixCailinTokens) return true
-        if (token.length < 4) return false
-        if (levenshtein(token, "cailin") <= maxPhoneticDist ||
-            levenshtein(token, "caitlin") <= maxPhoneticDist
+        if (token.length < 5) return false
+        if (levenshtein(token, "cailin") <= 1 ||
+            levenshtein(token, "cailon") <= 1 ||
+            levenshtein(token, "caitlin") <= 1
         ) return true
         val skel = phoneticSkeleton(token)
-        return levenshtein(skel, "cailin") <= 1 || levenshtein(skel, "caitlin") <= 1
+        return skel.startsWith('c') && (
+            levenshtein(skel, "cailin") <= 1 ||
+                levenshtein(skel, "cailon") <= 1 ||
+                levenshtein(skel, "caitlin") <= 1
+            )
     }
 
     private fun isGeminiLike(token: String): Boolean {
@@ -152,21 +170,41 @@ object WakePhraseMatcher {
             }
         }
 
-        val hasCailinWake = cleanConfigured.any { it.contains("cailin") }
+        val allowHeyCailin = cleanConfigured.any { it == "hey cailin" }
+        val allowOkCailin = cleanConfigured.any { it == "ok cailin" || it == "okay cailin" }
+        val allowHiCailin = cleanConfigured.any { it == "hi cailin" }
+        val allowHelloCailin = cleanConfigured.any { it == "hello cailin" }
+        val allowSunoCailin = cleanConfigured.any { it == "suno cailin" || it == "sun cailin" }
         val allowStandaloneCailin = cleanConfigured.any { it == "cailin" }
-        val hasGeminiWake = cleanConfigured.any { it.contains("gemini") }
 
-        // 2. Phonetic & fuzzy matching for "Hey/Hi/OK/Hello Cailin" and Gemini variants
-        if (hasCailinWake) {
+        val allowedPrimaryPrefixes = buildSet {
+            if (allowHeyCailin) addAll(heyPrimaryPrefixes)
+            if (allowOkCailin) addAll(okPrefixes)
+            if (allowHiCailin) addAll(hiPrefixes)
+            if (allowHelloCailin) addAll(helloPrefixes)
+            if (allowSunoCailin) addAll(sunoPrefixes)
+        }
+
+        val allowHeyGemini = cleanConfigured.any { it == "hey gemini" }
+        val allowOkGemini = cleanConfigured.any { it == "ok gemini" || it == "okay gemini" }
+
+        // 2. Prefix-strict phonetic & fuzzy matching for configured Cailin / Gemini wake phrases
+        if (allowedPrimaryPrefixes.isNotEmpty() || allowHeyCailin || allowStandaloneCailin) {
             for (i in tokens.indices) {
                 val tok = tokens[i]
-                if (tok in wakePrefixes && i + 1 < tokens.size) {
+                if (i + 1 < tokens.size) {
                     val next = tokens[i + 1]
-                    if (isCailinLike(next)) {
+                    val isPrimaryPrefix = tok in allowedPrimaryPrefixes
+                    val isWeakHeyPrefix = allowHeyCailin && tok in heyWeakPrefixes
+                    if (isPrimaryPrefix && isCailinLike(next, strictOnly = false)) {
                         val trailing = tokens.drop(i + 2).joinToString(" ")
                         return WakeMatchResult("$tok $next", normalizePrefix(tok), trailing)
                     }
-                    if (i + 2 < tokens.size) {
+                    if (isWeakHeyPrefix && isCailinLike(next, strictOnly = true)) {
+                        val trailing = tokens.drop(i + 2).joinToString(" ")
+                        return WakeMatchResult("$tok $next", "hey cailin", trailing)
+                    }
+                    if (isPrimaryPrefix && i + 2 < tokens.size) {
                         val two = next to tokens[i + 2]
                         if (two in multiTokenCailinSuffixes) {
                             val trailing = tokens.drop(i + 3).joinToString(" ")
@@ -191,12 +229,14 @@ object WakePhraseMatcher {
             }
         }
 
-        if (hasGeminiWake) {
+        if (allowHeyGemini || allowOkGemini) {
             for (i in tokens.indices) {
                 val tok = tokens[i]
-                if (tok in wakePrefixes && i + 1 < tokens.size && isGeminiLike(tokens[i + 1])) {
+                val matchesHeyGemini = allowHeyGemini && tok in heyPrimaryPrefixes
+                val matchesOkGemini = allowOkGemini && tok in okPrefixes
+                if ((matchesHeyGemini || matchesOkGemini) && i + 1 < tokens.size && isGeminiLike(tokens[i + 1])) {
                     val trailing = tokens.drop(i + 2).joinToString(" ")
-                    val norm = if (tok == "ok" || tok == "okay") "ok gemini" else "hey gemini"
+                    val norm = if (tok in okPrefixes) "ok gemini" else "hey gemini"
                     return WakeMatchResult("$tok ${tokens[i + 1]}", norm, trailing)
                 }
             }
@@ -248,6 +288,7 @@ object WakePhraseMatcher {
         "hi", "high" -> "hi cailin"
         "hello" -> "hello cailin"
         "ok", "okay" -> "ok cailin"
+        "suno", "sun", "soon" -> "suno cailin"
         else -> "hey cailin"
     }
 
@@ -485,6 +526,8 @@ class WakeWordEngine(
                                     } else null
                                     session.swapRecord(newRec, newNs)
                                     consecutiveErrors = 0
+                                    lastPartialCandidate = ""
+                                    partialHits = 0
                                 }
                             } else if (read == 0 && running.get() && !stopRequested.get()) {
                                 consecutiveZeroReads++
@@ -498,6 +541,8 @@ class WakeWordEngine(
                                             createNoiseSuppressor(newRec.audioSessionId)
                                         } else null
                                         session.swapRecord(newRec, newNs)
+                                        lastPartialCandidate = ""
+                                        partialHits = 0
                                     }
                                 } else {
                                     runCatching { Thread.sleep(15) }
@@ -520,6 +565,8 @@ class WakeWordEngine(
                                         createNoiseSuppressor(newRec.audioSessionId)
                                     } else null
                                     session.swapRecord(newRec, newNs)
+                                    lastPartialCandidate = ""
+                                    partialHits = 0
                                     DiagnosticLogger.log("Wake", "Switched mic source after silent stream")
                                 }
                             }
@@ -790,28 +837,31 @@ class WakeWordEngine(
         } else {
             listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
         }
-        for (source in sources) {
-            val candidate = runCatching {
-                AudioRecord(
-                    source,
-                    CailinConstants.MIC_SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufferSize
-                )
-            }.getOrNull() ?: continue
+        repeat(2) { attempt ->
+            for (source in sources) {
+                val candidate = runCatching {
+                    AudioRecord(
+                        source,
+                        CailinConstants.MIC_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        bufferSize
+                    )
+                }.getOrNull() ?: continue
 
-            if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                    candidate.release()
+                    continue
+                }
+
+                runCatching { candidate.startRecording() }
+                if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    return candidate to source
+                }
+                runCatching { candidate.stop() }
                 candidate.release()
-                continue
             }
-
-            runCatching { candidate.startRecording() }
-            if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                return candidate to source
-            }
-            runCatching { candidate.stop() }
-            candidate.release()
+            if (attempt == 0) runCatching { Thread.sleep(60L) }
         }
         return null
     }

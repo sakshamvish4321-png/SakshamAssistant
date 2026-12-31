@@ -132,7 +132,11 @@ class UnlockProxyActivity : Activity() {
             }.getOrDefault(false)
 
             if (started) {
-                latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+                // Poll briefly until display turns interactive instead of blocking the full 1.6s if background launch was suppressed.
+                val deadline = System.currentTimeMillis() + minOf(timeoutMs, 450L)
+                while (!pm.isInteractive && System.currentTimeMillis() < deadline) {
+                    if (latch.await(45L, TimeUnit.MILLISECONDS)) break
+                }
             }
             runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
             return pm.isInteractive
@@ -175,7 +179,11 @@ class UnlockProxyActivity : Activity() {
             }.getOrDefault(false)
 
             if (started) {
-                latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+                // Poll briefly until display turns interactive instead of blocking the full 1.6s if background launch was suppressed.
+                val deadline = System.currentTimeMillis() + minOf(timeoutMs, 450L)
+                while (!pm.isInteractive && System.currentTimeMillis() < deadline) {
+                    if (latch.await(45L, TimeUnit.MILLISECONDS)) break
+                }
             }
             runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
 

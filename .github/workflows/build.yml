@@ -66,14 +66,22 @@ jobs:
           CAILIN_KEY_PASSWORD: ${{ secrets.CAILIN_KEY_PASSWORD }}
         run: gradle :app:assembleDebug --stacktrace --no-daemon
 
-      - name: Copy, verify APK and generate OTA manifest
+      - name: Copy, verify APK, SHA-256, signature and generate OTA manifest
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Cailin-debug.apk
           ls -lh Cailin-debug.apk
           unzip -l Cailin-debug.apk | grep -E "libvosk\.so|final\.mdl"
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs Cailin-debug.apk | tee /tmp/apksigner.out
+          CERT_SHA256=$(grep -E 'Signer #1 certificate SHA-256 digest:' /tmp/apksigner.out | head -n1 | awk '{print $NF}')
+          if [ -z "$CERT_SHA256" ]; then
+            echo "ERROR: Could not extract APK signing certificate SHA-256!"
+            exit 1
+          fi
           SHA256=$(sha256sum Cailin-debug.apk | awk '{print $1}')
           SIZE_BYTES=$(stat -c%s Cailin-debug.apk)
           echo "$SHA256  Cailin-debug.apk" > Cailin-debug.apk.sha256
+          sha256sum -c Cailin-debug.apk.sha256
           VER_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           VER_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
           TAG_NAME="${GITHUB_REF_NAME:-v$VER_NAME}"
@@ -85,26 +93,27 @@ jobs:
             "minSupportedVersionCode": 1,
             "apkUrl": "${REPO_URL}",
             "sha256": "${SHA256}",
+            "expectedCertSha256": "${CERT_SHA256}",
             "sizeBytes": ${SIZE_BYTES},
             "releaseDate": "$(date -u +%Y-%m-%d)",
             "mandatory": false,
             "newFeatures": [
-              "Gemini-style Always-Ready Wake Word ('Hey Cailin', 'OK Cailin', 'Hey Gemini', custom phrases) with trailing command capture & zero-gap mic handoff",
-              "Automatic Wake Word Auto-Restart + 3s Foreground Watchdog + Screen-State Receiver for rock-solid hands-free listening",
-              "Google Gemini-style Floating Wake Overlay Sheet with live captions & 1-tap Live Screen Reading over any unlocked app",
-              "Upgraded Voice Match with Speaker-Only Wake Guard, click-resilient MFCC gain normalization & multi-template speaker verification",
-              "Ultra-fast Live Screen Reading (read_screen tool + ML Kit OCR screenshot fallback + Hindi/Hinglish/English commands) & Offline Assistant Fallback"
+              "Strict 'Hey Cailin'-only wake word mode by default with prefix-locked phonetic matching ('Hey Cailin' / 'Hey Cailon') and zero false wakes on unrelated phrases",
+              "Zero-race mic handoff & wake transition guard so saying 'Hey Cailin' wakes screen and starts voice recognition immediately without watchdog collisions",
+              "Upgraded Voice Match speaker verification focused on the trailing wake utterance window + self-healing Vosk model recovery",
+              "Pinned expectedCertSha256 & SHA-256 APK verification in CI releases and in-app OTA updater"
             ],
             "bugFixes": [
-              "Fixed v6.3.0 wake word silent failure caused by NoiseSuppressor double-filtering, strict RMS gate dropping quiet/far-field speech, and missing auto-retry when AudioRecord/Vosk is warming up",
-              "Fixed lock screen hands-free Frame-1 dismissal race and Android 10-15 background activity launch block using timed wake lock + FullScreenIntent",
-              "Faster Gemini Live VAD responsiveness (150ms/220ms endpointing) and non-blocking Vosk model warmup"
+              "Fixed v6.4.0 wake word triggering on non-'Hey Cailin' phrases ('ok cailin', 'hi cailin', 'the feeling', 'a clean', etc.) and secret phrase injection in WakeWordStore",
+              "Fixed v6.4.0 wake-up mic busy/race failure caused by foreground watchdog restarting WakeWordEngine during lockscreen wake & unlock latches",
+              "Fixed OfflineTtsEngine silently dropping first-run responses before TTS init and OfflineSpeechRecognizer main-thread Vosk fallback + high RMS gate",
+              "Fixed NetworkMonitor Doze/VPN offline false-negatives, double connect chime, and Gemini Live setup fallback"
             ],
             "releaseNotes": "Cailin ${VER_NAME} (versionCode=${VER_CODE})"
           }
           EOF
           cat update-manifest.json
-          echo "APK size, Vosk, and OTA manifest check passed."
+          echo "APK size, Vosk, signature ($CERT_SHA256), SHA-256 ($SHA256), and OTA manifest check passed."
 
       - name: Upload Cailin-debug.apk artifact
         uses: actions/upload-artifact@v4

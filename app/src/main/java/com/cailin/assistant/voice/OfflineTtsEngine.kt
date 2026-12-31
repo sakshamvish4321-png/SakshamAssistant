@@ -41,6 +41,8 @@ class OfflineTtsEngine(
     private var tts: TextToSpeech? = null
     private val initialized = AtomicBoolean(false)
     private val pendingUtterances = ConcurrentHashMap.newKeySet<String>()
+    private val preInitLock = Any()
+    private val preInitSegments = mutableListOf<Pair<String, Boolean>>()
     private val speaking = AtomicBoolean(false)
     private var levelPulseJob: Job? = null
 
@@ -72,9 +74,25 @@ class OfflineTtsEngine(
                 initialized.set(true)
                 configureVoices()
                 attachListener()
+                val queued = synchronized(preInitLock) {
+                    val copy = preInitSegments.toList()
+                    preInitSegments.clear()
+                    copy
+                }
+                for ((text, flush) in queued) {
+                    speakSegment(text, flushQueue = flush)
+                }
             } else {
                 initialized.set(false)
                 _diagnostics.value = TtsVoiceDiagnostics(ready = false, activeVoiceName = "tts init failed")
+                val hadPending = synchronized(preInitLock) {
+                    val nonEmpty = preInitSegments.isNotEmpty()
+                    preInitSegments.clear()
+                    nonEmpty
+                }
+                if (hadPending) {
+                    finishSpeaking(notifyDone = true)
+                }
             }
         }
     }
@@ -200,7 +218,14 @@ class OfflineTtsEngine(
     fun speakSegment(text: String, flushQueue: Boolean = false) {
         if (callAudioSuppressed) return
         val clean = sanitizeForSpeech(text)
-        if (clean.isEmpty() || !initialized.get()) return
+        if (clean.isEmpty()) return
+        if (!initialized.get()) {
+            synchronized(preInitLock) {
+                if (flushQueue) preInitSegments.clear()
+                preInitSegments.add(clean to flushQueue)
+            }
+            return
+        }
         val engine = tts ?: return
 
         if (flushQueue) {

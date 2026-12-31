@@ -147,8 +147,12 @@ class OfflineSpeechRecognizer(
         if (useAndroidOnDevice) {
             startAndroidRecognizer(languageTag)
         } else {
-            startVoskDictation()
+            launchVoskDictationAsync()
         }
+    }
+
+    private fun launchVoskDictationAsync() {
+        Thread({ startVoskDictation() }, "CailinVoskSttInit").start()
     }
 
     fun stopListening() {
@@ -176,7 +180,7 @@ class OfflineSpeechRecognizer(
             }.getOrNull()
 
             if (recognizer == null) {
-                startVoskDictation()
+                launchVoskDictationAsync()
                 return@post
             }
 
@@ -239,11 +243,11 @@ class OfflineSpeechRecognizer(
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
                             // Offline pack missing or unreachable: seamlessly fall back to bundled Vosk.
                             forceVoskFallback = true
-                            startVoskDictation()
+                            launchVoskDictationAsync()
                         }
                         else -> {
                             forceVoskFallback = true
-                            startVoskDictation()
+                            launchVoskDictationAsync()
                         }
                     }
                 }
@@ -270,7 +274,7 @@ class OfflineSpeechRecognizer(
                 recognizer.startListening(intent)
             }.onFailure {
                 cleanupAndroidRecognizer()
-                startVoskDictation()
+                launchVoskDictationAsync()
             }
         }
     }
@@ -305,28 +309,39 @@ class OfflineSpeechRecognizer(
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(4096)
 
-            val record = runCatching {
-                AudioRecord(
+            var record: AudioRecord? = null
+            repeat(3) { attempt ->
+                val sources = listOf(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    CailinConstants.MIC_SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf
+                    MediaRecorder.AudioSource.MIC
                 )
-            }.getOrNull()
-
-            if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
-                record?.release()
-                rec.close()
-                listening.set(false)
-                onError("mic unavailable")
-                return
+                for (src in sources) {
+                    val candidate = runCatching {
+                        AudioRecord(
+                            src,
+                            CailinConstants.MIC_SAMPLE_RATE,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            minBuf
+                        )
+                    }.getOrNull() ?: continue
+                    if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                        candidate.release()
+                        continue
+                    }
+                    runCatching { candidate.startRecording() }
+                    if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        record = candidate
+                        break
+                    }
+                    runCatching { candidate.stop() }
+                    candidate.release()
+                }
+                if (record != null) return@repeat
+                if (attempt < 2) runCatching { Thread.sleep(60L) }
             }
 
-            runCatching { record.startRecording() }
-            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                runCatching { record.stop() }
-                record.release()
+            if (record == null) {
                 rec.close()
                 listening.set(false)
                 onError("mic busy")
@@ -354,7 +369,7 @@ class OfflineSpeechRecognizer(
                         val rms = computeRms(buf, read)
                         onAudioLevel((rms * 4.2f).coerceIn(0f, 1f))
                         val now = System.currentTimeMillis()
-                        if (rms > 0.045f) {
+                        if (rms > 0.012f) {
                             heardSpeech = true
                             lastSpeechMs = now
                         }

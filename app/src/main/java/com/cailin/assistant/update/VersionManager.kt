@@ -80,7 +80,8 @@ object VersionManager {
                 if (signingInfo.hasMultipleSigners()) {
                     signingInfo.apkContentsSigners
                 } else {
-                    signingInfo.signingCertificateHistory
+                    signingInfo.signingCertificateHistory?.takeIf { it.isNotEmpty() }
+                        ?: signingInfo.apkContentsSigners
                 }
             } else {
                 null
