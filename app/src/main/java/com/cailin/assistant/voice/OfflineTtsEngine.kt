@@ -45,6 +45,7 @@ class OfflineTtsEngine(
     private val preInitSegments = mutableListOf<Pair<String, Boolean>>()
     private val speaking = AtomicBoolean(false)
     private var levelPulseJob: Job? = null
+    private var safetyTimeoutJob: Job? = null
 
     private val _diagnostics = MutableStateFlow(TtsVoiceDiagnostics())
     val diagnostics: StateFlow<TtsVoiceDiagnostics> = _diagnostics.asStateFlow()
@@ -216,9 +217,12 @@ class OfflineTtsEngine(
     }
 
     fun speakSegment(text: String, flushQueue: Boolean = false) {
-        if (callAudioSuppressed) return
         val clean = sanitizeForSpeech(text)
-        if (clean.isEmpty()) return
+        if (callAudioSuppressed || clean.isEmpty()) {
+            if (pendingUtterances.isEmpty()) finishSpeaking(notifyDone = true)
+            return
+        }
+        scheduleSafetyTimeout()
         if (!initialized.get()) {
             synchronized(preInitLock) {
                 if (flushQueue) preInitSegments.clear()
@@ -226,7 +230,10 @@ class OfflineTtsEngine(
             }
             return
         }
-        val engine = tts ?: return
+        val engine = tts ?: run {
+            finishSpeaking(notifyDone = true)
+            return
+        }
 
         if (flushQueue) {
             pendingUtterances.clear()
@@ -246,7 +253,13 @@ class OfflineTtsEngine(
             putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id)
         }
         val mode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        engine.speak(clean, mode, params, id)
+        val speakRes = runCatching { engine.speak(clean, mode, params, id) }.getOrDefault(TextToSpeech.ERROR)
+        if (speakRes != TextToSpeech.SUCCESS) {
+            pendingUtterances.remove(id)
+            if (pendingUtterances.isEmpty()) {
+                finishSpeaking(notifyDone = true)
+            }
+        }
     }
 
     fun interrupt() {
@@ -263,7 +276,19 @@ class OfflineTtsEngine(
         }
     }
 
+    private fun scheduleSafetyTimeout() {
+        safetyTimeoutJob?.cancel()
+        safetyTimeoutJob = scope.launch {
+            delay(15_000L)
+            pendingUtterances.clear()
+            synchronized(preInitLock) { preInitSegments.clear() }
+            finishSpeaking(notifyDone = true)
+        }
+    }
+
     private fun finishSpeaking(notifyDone: Boolean = true) {
+        safetyTimeoutJob?.cancel()
+        safetyTimeoutJob = null
         levelPulseJob?.cancel()
         levelPulseJob = null
         val wasSpeaking = speaking.getAndSet(false)

@@ -58,9 +58,11 @@ object WakePhraseMatcher {
     )
 
     private val prefixCailinTokens: Set<String> = strongStandaloneCailinAliases + setOf(
-        "colin", "kellen", "cullen", "kelly", "calling", "carlin", "callum", "kylin",
-        "kaylen", "kalen", "calen", "killian", "hailey", "haley", "kayla", "kaylee",
-        "celine", "cayla", "kylie"
+        "colin", "kellen", "kellan", "cullen", "kelly", "calling", "carlin", "callum", "kylin",
+        "kaylen", "kalen", "calen", "kalan", "callan", "callen", "keeling", "killian",
+        "hailey", "haley", "kayla", "kaylee", "kayleigh", "caylee", "kellee", "kelli", "kellie",
+        "carleen", "carlene", "aileen", "celine", "cayla", "kylie", "galen", "gaylen",
+        "allen", "helen", "ellen", "kevin", "calvin", "cail", "kael", "kail"
     )
 
     private val multiTokenCailinSuffixes: List<Pair<String, String>> = listOf(
@@ -69,6 +71,7 @@ object WakePhraseMatcher {
         "kay" to "len",
         "kay" to "leen",
         "kay" to "lon",
+        "kay" to "lee",
         "cay" to "lin",
         "cay" to "len",
         "cay" to "lon",
@@ -82,6 +85,9 @@ object WakePhraseMatcher {
         "c" to "len",
         "c" to "line",
         "c" to "lon",
+        "kael" to "in",
+        "cail" to "in",
+        "cal" to "in",
         "call" to "in",
         "call" to "on"
     )
@@ -502,6 +508,7 @@ class WakeWordEngine(
                 var consecutiveZeroChunks = 0
                 var lastPartialCandidate = ""
                 var partialHits = 0
+                var lastLoggedHeard = ""
                 var wakeTriggered = false
                 var interruptedByError = false
 
@@ -511,12 +518,12 @@ class WakeWordEngine(
                         if (read <= 0) {
                             if (read < 0 && running.get() && !stopRequested.get()) {
                                 consecutiveErrors++
-                                if (consecutiveErrors > 20) {
+                                if (consecutiveErrors > 8) {
                                     DiagnosticLogger.log("Wake", "Mic read interrupted ($read)")
                                     interruptedByError = true
                                     break
                                 }
-                                runCatching { Thread.sleep((160L * consecutiveErrors).coerceAtMost(1_000L)) }
+                                runCatching { Thread.sleep((120L * consecutiveErrors).coerceAtMost(800L)) }
                                 preferMicSource = !preferMicSource
                                 val reopened = openMicWithFallback(minBuf, preferMicSource)
                                 if (reopened != null) {
@@ -580,6 +587,11 @@ class WakeWordEngine(
                             extractFinalText(session.readResultJson(true))
                         } else {
                             extractPartialText(session.readResultJson(false))
+                        }
+
+                        if (isFinal && heardText.isNotBlank() && heardText != lastLoggedHeard) {
+                            lastLoggedHeard = heardText
+                            DiagnosticLogger.log("Wake", "Heard final: '$heardText'")
                         }
 
                         val activePhrases = wakePhrasesProvider().map { it.trim().lowercase() }.filter { it.isNotBlank() }
@@ -837,7 +849,7 @@ class WakeWordEngine(
         } else {
             listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
         }
-        repeat(2) { attempt ->
+        repeat(3) { attempt ->
             for (source in sources) {
                 val candidate = runCatching {
                     AudioRecord(
@@ -861,7 +873,7 @@ class WakeWordEngine(
                 runCatching { candidate.stop() }
                 candidate.release()
             }
-            if (attempt == 0) runCatching { Thread.sleep(60L) }
+            if (attempt < 2) runCatching { Thread.sleep(80L) }
         }
         return null
     }
@@ -913,6 +925,6 @@ class WakeWordEngine(
 
     private companion object {
         const val RING_BUFFER_BYTES = CailinConstants.MIC_SAMPLE_RATE * 2 * 5 / 2
-        const val TRIGGER_DEBOUNCE_MS = 1_100L
+        const val TRIGGER_DEBOUNCE_MS = 800L
     }
 }

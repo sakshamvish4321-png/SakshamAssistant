@@ -46,7 +46,8 @@ class LiveVoiceSession(
     private val onEnded: () -> Unit,
     private val liveModelProvider: () -> String = { CailinConstants.DEFAULT_GEMINI_LIVE_MODEL },
     private val voicePolicyProvider: () -> VoiceEnginePolicy = { VoiceEnginePolicy.ONLINE_LIVE },
-    private val onLiveTranscript: (speaker: String, text: String) -> Unit = { _, _ -> }
+    private val onLiveTranscript: (speaker: String, text: String) -> Unit = { _, _ -> },
+    private val onPreSetupFailure: ((reason: String, initialPrompt: String?) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val router = AudioSessionRouter(appContext)
@@ -67,14 +68,24 @@ class LiveVoiceSession(
 
     private var apiKey: String = ""
     private var activeModelId: String = CailinConstants.DEFAULT_GEMINI_LIVE_MODEL
-    private var fallbackModelAttempted: Boolean = false
+    private val triedModels = LinkedHashSet<String>()
+    private val userSpeechSeen = AtomicBoolean(false)
+    private val modelResponseStarted = AtomicBoolean(false)
+    private var wakeTriggeredSession: Boolean = false
+    private var lastFailureReason: String = ""
     private var client: GeminiLiveClient? = null
     private var micRecorder: MicRecorder? = null
     private var pcmPlayer: PcmPlayer? = null
     private var watchdogJob: Job? = null
+    private var wakeAckJob: Job? = null
     private var toolJob: Job? = null
 
-    fun start(key: String, initialPrompt: String? = null, playChime: Boolean = true) {
+    fun start(
+        key: String,
+        initialPrompt: String? = null,
+        playChime: Boolean = true,
+        fromWakeWord: Boolean = false
+    ) {
         if (active.getAndSet(true)) return
         apiKey = key.trim()
         if (apiKey.isEmpty()) {
@@ -85,8 +96,13 @@ class LiveVoiceSession(
         }
 
         reconnectAttempts.set(0)
-        fallbackModelAttempted = false
+        triedModels.clear()
+        userSpeechSeen.set(false)
+        modelResponseStarted.set(false)
+        wakeTriggeredSession = fromWakeWord
+        lastFailureReason = ""
         activeModelId = CailinConstants.normalizeGeminiLiveModel(liveModelProvider())
+        triedModels.add(activeModelId.lowercase())
         pendingVoiceSwitch.set(null)
         pendingInitialPrompt.set(initialPrompt?.trim()?.takeIf { it.isNotEmpty() })
         resetMicRing()
@@ -124,7 +140,12 @@ class LiveVoiceSession(
                 appendMicRing(chunk)
                 if (!active.get()) return@MicRecorder
                 val energy = estimateActiveAudio(chunk)
-                if (energy) lastActivityMs.set(System.currentTimeMillis())
+                if (energy) {
+                    lastActivityMs.set(System.currentTimeMillis())
+                    if (setupReady.get()) {
+                        userSpeechSeen.set(true)
+                    }
+                }
                 if (!setupReady.get()) {
                     synchronized(preSetupLock) {
                         if (preSetupQueue.size >= 75) preSetupQueue.removeFirst()
@@ -237,12 +258,27 @@ class LiveVoiceSession(
                 for (pcm in buffered) {
                     client?.sendJson(LiveProtocol.buildAudioChunk(pcm))
                 }
-                pendingInitialPrompt.getAndSet(null)?.let { promptText ->
-                    client?.sendJson(LiveProtocol.buildUserTextTurn(promptText))
+                val initial = pendingInitialPrompt.getAndSet(null)
+                if (initial != null) {
+                    userSpeechSeen.set(true)
+                    client?.sendJson(LiveProtocol.buildUserTextTurn(initial))
+                } else if (wakeTriggeredSession) {
+                    wakeAckJob?.cancel()
+                    wakeAckJob = scope.launch(Dispatchers.IO) {
+                        delay(750L)
+                        if (active.get() && setupReady.get() && !userSpeechSeen.get() && !modelResponseStarted.get()) {
+                            client?.sendJson(
+                                LiveProtocol.buildUserTextTurn(
+                                    "The user just woke you up by saying 'Hey Cailin' and is waiting. Respond right now in 2 to 4 short warm words (such as 'Yes, listening?' or 'Haan boliye?') and wait for their request."
+                                )
+                            )
+                        }
+                    }
                 }
             }
 
             is LiveEvent.AudioChunk -> {
+                modelResponseStarted.set(true)
                 lastActivityMs.set(System.currentTimeMillis())
                 if (!CallStateManager.get(appContext).isCallActiveOrRinging()) {
                     pcmPlayer?.enqueue(event.pcmBytes)
@@ -250,11 +286,13 @@ class LiveVoiceSession(
             }
 
             is LiveEvent.InputTranscript -> {
+                userSpeechSeen.set(true)
                 lastActivityMs.set(System.currentTimeMillis())
                 onLiveTranscript("user", event.text)
             }
 
             is LiveEvent.OutputTranscript -> {
+                modelResponseStarted.set(true)
                 lastActivityMs.set(System.currentTimeMillis())
                 onLiveTranscript("assistant", event.text)
             }
@@ -280,6 +318,7 @@ class LiveVoiceSession(
             }
 
             is LiveEvent.ToolCall -> {
+                modelResponseStarted.set(true)
                 lastActivityMs.set(System.currentTimeMillis())
                 onState(OrbState.THINKING)
                 onTaskActiveChanged(true)
@@ -315,7 +354,8 @@ class LiveVoiceSession(
                     return
                 }
                 if (event.code == 1007 || event.code == 1008 || event.code == 1011 || event.code == 1002) {
-                    onTransientError("socket ${event.code}")
+                    lastFailureReason = "socket ${event.code}"
+                    onTransientError(lastFailureReason)
                     stopInternal(notifyEnded = true)
                 } else if (event.code != 1000) {
                     tryReconnect("socket ${event.code}")
@@ -331,6 +371,7 @@ class LiveVoiceSession(
                     return
                 }
                 if (msg.contains("401") || msg.contains("403") || msg.contains("400")) {
+                    lastFailureReason = msg
                     onTransientError(msg)
                     stopInternal(notifyEnded = true)
                 } else {
@@ -350,11 +391,11 @@ class LiveVoiceSession(
     }
 
     private fun tryFallbackModel(): Boolean {
-        if (!active.get() || fallbackModelAttempted) return false
+        if (!active.get()) return false
         val fallback = CailinConstants.GEMINI_LIVE_MODEL_PRESETS.firstOrNull {
-            !it.equals(activeModelId, ignoreCase = true)
+            it.lowercase() !in triedModels
         } ?: return false
-        fallbackModelAttempted = true
+        triedModels.add(fallback.lowercase())
         activeModelId = fallback
         closingForSwitch.set(true)
         client?.close()
@@ -370,6 +411,7 @@ class LiveVoiceSession(
         if (!active.get()) return
         val attempt = reconnectAttempts.incrementAndGet()
         if (attempt > CailinConstants.MAX_RECONNECT_RETRIES) {
+            lastFailureReason = reason
             onTransientError(reason)
             stopInternal(notifyEnded = true)
             return
@@ -435,9 +477,13 @@ class LiveVoiceSession(
 
     private fun stopInternal(notifyEnded: Boolean) {
         if (!active.getAndSet(false)) return
+        val failedBeforeSetup = !setupReady.get() && !modelResponseStarted.get() && lastFailureReason.isNotBlank()
+        val failedPrompt = pendingInitialPrompt.getAndSet(null)
         setupReady.set(false)
         watchdogJob?.cancel()
         watchdogJob = null
+        wakeAckJob?.cancel()
+        wakeAckJob = null
         toolJob?.cancel()
         toolJob = null
         onTaskActiveChanged(false)
@@ -455,6 +501,9 @@ class LiveVoiceSession(
         synchronized(preSetupLock) { preSetupQueue.clear() }
         onAudioLevel(0f)
         onState(OrbState.STANDBY)
+        if (failedBeforeSetup && wakeTriggeredSession) {
+            onPreSetupFailure?.invoke(lastFailureReason, failedPrompt)
+        }
         if (notifyEnded) onEnded()
     }
 

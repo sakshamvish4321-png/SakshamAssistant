@@ -290,12 +290,16 @@ class CailinController private constructor(context: Context) {
                 synchronized(micTransitionLock) {
                     liveSessionActive = false
                 }
+                liveSessionTransitionPending.set(false)
                 accessibilityStateManager.setAiProcessingActive(false)
                 _liveCaption.value = ""
                 _orbState.value = OrbState.STANDBY
                 refreshStatusText()
                 if (wakeWordStore.current().autoRestartAfterWake) {
-                    ensureWakeWordState()
+                    scope.launch(Dispatchers.IO) {
+                        delay(140L)
+                        ensureWakeWordState()
+                    }
                 }
             },
             liveModelProvider = { llmProviderStore.current().effectiveGeminiLiveModel() },
@@ -307,6 +311,25 @@ class CailinController private constructor(context: Context) {
                     _liveCaption.value = "$prefix${clean.take(140)}"
                     if (!securityStore.current().privateMode) {
                         chatHistoryStore.append(speaker, clean, source = "voice")
+                    }
+                }
+            },
+            onPreSetupFailure = { reason, failedPrompt ->
+                scope.launch(Dispatchers.IO) {
+                    delay(120L)
+                    if (!liveSessionActive && !offlineFallbackActive.get()) {
+                        DiagnosticLogger.log("Live", "Pre-setup fallback ($reason)")
+                        val reply = if (!failedPrompt.isNullOrBlank()) {
+                            executeOfflineOrLocalUtterance(failedPrompt)
+                        } else if (reason.contains("401") || reason.contains("403")) {
+                            "Your Gemini API key looks invalid or unauthorized. Please check it in Settings."
+                        } else {
+                            "I could not reach Gemini Live right now. You can try again or check your API key and network."
+                        }
+                        if (offlineFallbackActive.compareAndSet(false, true)) {
+                            _liveCaption.value = "cailin: $reply"
+                            getOrCreateOfflineTts().speakSegment(reply, flushQueue = true)
+                        }
                     }
                 }
             }
@@ -406,10 +429,10 @@ class CailinController private constructor(context: Context) {
             val online = networkMonitor.refresh()
             if (hasKey && online) {
                 handoffStarted = true
-                startLiveSession(initialPrompt = trailingPrompt, playChime = false)
+                startLiveSession(initialPrompt = trailingPrompt, playChime = false, fromWakeWord = true)
             } else {
                 handoffStarted = true
-                runOfflineWakeFallback(trailingPrompt)
+                runOfflineWakeFallback(trailingPrompt, fromWakeWord = true)
             }
         } finally {
             wakeTransitionInProgress.set(false)
@@ -434,7 +457,10 @@ class CailinController private constructor(context: Context) {
                 _orbState.value = OrbState.STANDBY
                 refreshStatusText()
                 if (wakeWordStore.current().autoRestartAfterWake) {
-                    ensureWakeWordState()
+                    scope.launch(Dispatchers.IO) {
+                        delay(140L)
+                        ensureWakeWordState()
+                    }
                 }
             }
         ).also {
@@ -443,7 +469,7 @@ class CailinController private constructor(context: Context) {
         }
     }
 
-    private fun runOfflineWakeFallback(trailingCommand: String?) {
+    private fun runOfflineWakeFallback(trailingCommand: String?, fromWakeWord: Boolean = false) {
         if (!offlineFallbackActive.compareAndSet(false, true)) return
         if (!trailingCommand.isNullOrBlank()) {
             scope.launch(Dispatchers.IO) {
@@ -511,12 +537,22 @@ class CailinController private constructor(context: Context) {
                 onAudioLevel = { lvl -> _audioLevel.value = lvl },
                 onTimeoutOrSilence = {
                     offlineStt = null
-                    offlineFallbackActive.set(false)
-                    _orbState.value = OrbState.STANDBY
-                    _liveCaption.value = ""
-                    refreshStatusText()
-                    if (wakeWordStore.current().autoRestartAfterWake) {
-                        ensureWakeWordState()
+                    if (fromWakeWord) {
+                        val ack = if (apiKeyStore.getKey().isBlank()) {
+                            "Yes, I heard Hey Cailin. Please add your Gemini API key in Settings for full AI responses."
+                        } else {
+                            "Yes, I'm listening offline. Ask me to call, toggle flashlight, read screen, or open an app."
+                        }
+                        _liveCaption.value = "cailin: $ack"
+                        getOrCreateOfflineTts().speakSegment(ack, flushQueue = true)
+                    } else {
+                        offlineFallbackActive.set(false)
+                        _orbState.value = OrbState.STANDBY
+                        _liveCaption.value = ""
+                        refreshStatusText()
+                        if (wakeWordStore.current().autoRestartAfterWake) {
+                            ensureWakeWordState()
+                        }
                     }
                 },
                 onError = { err ->
@@ -540,6 +576,34 @@ class CailinController private constructor(context: Context) {
         if (parsed != null) {
             return executeVoiceCallCommand(utterance, userConfirmed = true)
         }
+        if (lower in setOf("hi", "hello", "hey", "hey cailin", "namaste", "hii")) {
+            val name = preferences.getUserName().trim()
+            return if (name.isNotEmpty()) "Hi $name, I'm listening!" else "Yes, I'm listening!"
+        }
+        if (lower.contains("who are you") || lower.contains("your name") || lower.contains("kaun ho")) {
+            return "I am Cailin, your Android voice assistant."
+        }
+        if (lower.contains("how are you") || lower.contains("kaise ho")) {
+            return "I'm doing great and ready to help!"
+        }
+        if (lower.contains("time") || lower.contains("samay") || lower.contains("kitne baje")) {
+            val now = java.time.LocalTime.now()
+            val fmt = java.time.format.DateTimeFormatter.ofPattern("hh:mm a", java.util.Locale.ENGLISH)
+            return "It is ${now.format(fmt)}."
+        }
+        if (lower.contains("date") || lower.contains("today") || lower.contains("aaj")) {
+            val today = java.time.LocalDate.now()
+            val fmt = java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", java.util.Locale.ENGLISH)
+            return "Today is ${today.format(fmt)}."
+        }
+        if (lower.contains("battery") || lower.contains("status")) {
+            val res = toolDispatcher.dispatch("get_device_status", JsonObject(), {})
+            val pct = res.get("battery_percent")?.asInt ?: -1
+            if (pct >= 0) {
+                val charging = res.get("charging")?.asBoolean == true
+                return if (charging) "Battery is $pct percent and charging." else "Battery is $pct percent."
+            }
+        }
         if (lower.contains("flashlight on") || lower.contains("torch on")) {
             val res = toolDispatcher.dispatch("set_flashlight", JsonObject().apply { addProperty("on", true) }, {})
             return res.get("message")?.asString ?: "Flashlight on"
@@ -556,7 +620,7 @@ class CailinController private constructor(context: Context) {
         return if (apiKeyStore.getKey().isBlank()) {
             "Please add your Gemini API key in Settings for full AI answers."
         } else {
-            "You are offline right now. Try screen reading, calls, torch, or opening an app."
+            "You are offline right now. Try screen reading, calls, torch, time, or opening an app."
         }
     }
 
@@ -621,6 +685,13 @@ class CailinController private constructor(context: Context) {
 
     fun ensureWakeWordState() {
         scope.launch(Dispatchers.IO) {
+            if (isUiInForeground &&
+                preferences.isWakeWordEnabled() &&
+                hasMicPermission() &&
+                !CailinForegroundService.isRunning()
+            ) {
+                CailinForegroundService.start(appContext)
+            }
             // Unpack/load Vosk model off micTransitionLock so tap-to-talk never blocks during first-run copy.
             if (!VoskModelLoader.isLoaded() && preferences.isWakeWordEnabled() && hasMicPermission()) {
                 VoskModelLoader.load(appContext)
@@ -678,7 +749,11 @@ class CailinController private constructor(context: Context) {
         voicePrintStore.clearEmbedding()
     }
 
-    fun startLiveSession(initialPrompt: String? = null, playChime: Boolean = true) {
+    fun startLiveSession(
+        initialPrompt: String? = null,
+        playChime: Boolean = true,
+        fromWakeWord: Boolean = false
+    ) {
         if (!hasMicPermission()) {
             showTransientError("allow microphone permission")
             ensureWakeWordState()
@@ -701,12 +776,16 @@ class CailinController private constructor(context: Context) {
             try {
                 voicePreviewPlayer.stop()
                 synchronized(micTransitionLock) {
-                    if (liveSessionActive) return@launch
+                    if (liveSessionActive) {
+                        liveSessionTransitionPending.set(false)
+                        return@launch
+                    }
                     // Release wake word mic synchronously off the UI thread BEFORE live session opens AudioRecord.
                     wakeWordEngine.stop()
                     liveSessionActive = true
                 }
-                liveSession.start(key, initialPrompt, playChime = playChime)
+                liveSessionTransitionPending.set(false)
+                liveSession.start(key, initialPrompt, playChime = playChime, fromWakeWord = fromWakeWord)
             } finally {
                 liveSessionTransitionPending.set(false)
             }

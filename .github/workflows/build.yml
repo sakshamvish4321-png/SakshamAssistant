@@ -98,16 +98,15 @@ jobs:
             "releaseDate": "$(date -u +%Y-%m-%d)",
             "mandatory": false,
             "newFeatures": [
-              "Strict 'Hey Cailin'-only wake word mode by default with prefix-locked phonetic matching ('Hey Cailin' / 'Hey Cailon') and zero false wakes on unrelated phrases",
-              "Zero-race mic handoff & wake transition guard so saying 'Hey Cailin' wakes screen and starts voice recognition immediately without watchdog collisions",
-              "Upgraded Voice Match speaker verification focused on the trailing wake utterance window + self-healing Vosk model recovery",
+              "Instant spoken & visual response when saying 'Hey Cailin' alone (Gemini Live auto-acknowledgement + offline TTS fallback)",
+              "Expanded Vosk Gr.fst acoustic vocabulary coverage for 'Hey Cailin' / 'Hey Cailon' while keeping strict Hey-prefix isolation",
+              "Rock-solid wake word auto-restart with Audio HAL cooldown, pre-setup model preset cycling, and OfflineTtsEngine safety timeouts",
               "Pinned expectedCertSha256 & SHA-256 APK verification in CI releases and in-app OTA updater"
             ],
             "bugFixes": [
-              "Fixed v6.4.0 wake word triggering on non-'Hey Cailin' phrases ('ok cailin', 'hi cailin', 'the feeling', 'a clean', etc.) and secret phrase injection in WakeWordStore",
-              "Fixed v6.4.0 wake-up mic busy/race failure caused by foreground watchdog restarting WakeWordEngine during lockscreen wake & unlock latches",
-              "Fixed OfflineTtsEngine silently dropping first-run responses before TTS init and OfflineSpeechRecognizer main-thread Vosk fallback + high RMS gate",
-              "Fixed NetworkMonitor Doze/VPN offline false-negatives, double connect chime, and Gemini Live setup fallback"
+              "Fixed v6.5.0 silent response when saying 'Hey Cailin' without a trailing command (both Gemini Live & offline STT timeout)",
+              "Fixed Vosk missing 'Hey Cailin' when US-English model mapped 'Cailin' to in-graph neighbors like 'kellan', 'callan', 'keeling', 'allen', 'galen'",
+              "Fixed auto-restart deadlock caused by liveSessionTransitionPending race, 80-140ms mic release timing, and OfflineTtsEngine speak() failures"
             ],
             "releaseNotes": "Cailin ${VER_NAME} (versionCode=${VER_CODE})"
           }
