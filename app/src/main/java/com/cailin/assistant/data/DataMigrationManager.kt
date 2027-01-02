@@ -1,7 +1,6 @@
 package com.cailin.assistant.data
 
 import android.content.Context
-import com.cailin.assistant.assistant.CallNotesStore
 import com.cailin.assistant.update.UpdateStore
 import com.cailin.assistant.update.VersionManager
 
@@ -16,7 +15,7 @@ data class MigrationOutcome(
 
 /**
  * Runs non-destructive, idempotent schema and version migrations after in-place APK upgrades.
- * Never wipes user settings, chat history, memories, wake words, or notes.
+ * Never wipes user settings, memories, personalization, or voiceprint data.
  */
 object DataMigrationManager {
 
@@ -30,8 +29,6 @@ object DataMigrationManager {
         context: Context,
         preferences: CailinPreferences,
         memoryStore: MemoryStore,
-        wakeWordStore: WakeWordStore,
-        callNotesStore: CallNotesStore,
         updateStore: UpdateStore
     ): MigrationOutcome {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -51,24 +48,9 @@ object DataMigrationManager {
         }
 
         val outcome = runCatching {
-            // Schema v1 -> v5 non-destructive checks & deduplication without touching user data.
-            if (prevSchema < 4) {
-                // Ensure default wake words exist only if wake list is completely empty.
-                if (wakeWordStore.current().entries.isEmpty()) {
-                    WakeWordConfig.defaultEntries().forEach { entry ->
-                        wakeWordStore.addEntry(entry.phrase, entry.language)
-                    }
-                }
-            }
-            if (prevSchema < 5) {
-                // Deduplicate notes & verify preferences remain intact.
-                callNotesStore.deduplicateAndPreserve()
-                preferences.getVoice()
-            }
-            if (prevSchema in 1..6) {
-                // v6.5.0: enforce strict "Hey Cailin"-only default wake word on upgrade from v6.4.0 or earlier.
-                wakeWordStore.enforceHeyCailinOnlyDefaults()
-            }
+            // Non-destructive verification that preferences and memories remain intact.
+            preferences.getVoice()
+            memoryStore.getAll().size
 
             if (prevAppCode in 1L until installed.versionCode) {
                 updateStore.recordHistory(

@@ -60,9 +60,8 @@ import com.cailin.assistant.ui.theme.waterGlassBackground
 import com.cailin.assistant.ui.theme.waterGlassPill
 
 /**
- * Google Pixel + Water Glassical Home Screen:
- * Clean Pixel Assistant header, translucent frosted water-glass navigation pills,
- * centered Sakura Orb, Pixel At-a-Glance status chips, and bottom assistant dock.
+ * Google Pixel + Water Glassical Home Screen (v6.6.0 UI & graphics)
+ * powered solely by Cailin v2.0.0 features plus the OTA Update Center badge.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -70,14 +69,10 @@ fun HomeScreen(
     orbState: OrbState,
     audioLevel: Float,
     statusText: String,
-    liveCaption: String = "",
     showBatteryPrompt: Boolean,
     orbStyle: OrbStyle = OrbStyle.CLASSIC,
-    orbColorMode: OrbColorMode = OrbColorMode.MONOCHROME,
+    orbColorMode: OrbColorMode = OrbColorMode.REACTIVE,
     orbSpeedScale: Float = 1.0f,
-    sakuraEnabled: Boolean = true,
-    sakuraPerfMode: SakuraPerformanceMode = SakuraPerformanceMode.HIGH,
-    reducedMotion: Boolean = false,
     wakePulseTrigger: Long = 0L,
     privateMode: Boolean = false,
     dashboardEnabled: Boolean = false,
@@ -86,19 +81,10 @@ fun HomeScreen(
     sessionsToday: Int = 0,
     memoryCount: Int = 0,
     customCommands: List<CustomCommand> = emptyList(),
-    accessibilityWarning: Boolean = false,
-    activeCallLabel: String = "",
-    aiScreeningLabel: String = "",
     updateAvailableLabel: String = "",
-    onOpenAccessibilitySettings: () -> Unit = {},
-    onOpenCallScreen: () -> Unit = {},
-    onOpenAiScreening: () -> Unit = {},
     onOpenUpdateCenter: () -> Unit = {},
-    onOpenReliability: () -> Unit = {},
     onRunCommand: (CustomCommand) -> Unit = {},
     onTogglePrivateMode: () -> Unit = {},
-    onOpenControlCenter: () -> Unit = {},
-    onOpenWorkspace: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOrbTap: () -> Unit,
     onAcceptBatteryPrompt: () -> Unit,
@@ -137,9 +123,9 @@ fun HomeScreen(
             audioLevel = effectiveAudio,
             orbCenterYFraction = centerYFrac,
             orbRadiusPx = orbRadiusPx,
-            enabled = sakuraEnabled,
-            performanceMode = sakuraPerfMode,
-            reducedMotion = reducedMotion,
+            enabled = true,
+            performanceMode = SakuraPerformanceMode.HIGH,
+            reducedMotion = false,
             wakePulseTrigger = wakePulseTrigger
         )
 
@@ -181,24 +167,17 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .waterGlassPill()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TopGlassNavChip("Calls", onClick = onOpenCallScreen)
-                    TopGlassNavChip("Control", onClick = onOpenControlCenter)
-                    TopGlassNavChip("Workspace", onClick = onOpenWorkspace)
                     TopGlassNavChip("Settings", onClick = onOpenSettings, accent = true)
                 }
             }
 
-            // Pixel At-a-Glance status badges
+            // Pixel At-a-Glance status badges (v2.0.0 + update badge)
             if (privateMode ||
                 (dashboardEnabled && greetingText.isNotBlank()) ||
-                accessibilityWarning ||
-                activeCallLabel.isNotBlank() ||
-                aiScreeningLabel.isNotBlank() ||
                 updateAvailableLabel.isNotBlank()
             ) {
                 Row(
@@ -212,15 +191,6 @@ fun HomeScreen(
                     }
                     if (privateMode) {
                         StatusGlassBadge("Private mode", highlight = true, onClick = onTogglePrivateMode)
-                    }
-                    if (activeCallLabel.isNotBlank()) {
-                        StatusGlassBadge(activeCallLabel, highlight = true, onClick = onOpenCallScreen)
-                    }
-                    if (aiScreeningLabel.isNotBlank()) {
-                        StatusGlassBadge(aiScreeningLabel, highlight = true, onClick = onOpenAiScreening)
-                    }
-                    if (accessibilityWarning) {
-                        StatusGlassBadge("Accessibility off · Fix", highlight = true, onClick = onOpenAccessibilitySettings)
                     }
                     if (updateAvailableLabel.isNotBlank()) {
                         StatusGlassBadge(updateAvailableLabel, highlight = true, onClick = onOpenUpdateCenter)
@@ -287,24 +257,6 @@ fun HomeScreen(
                     color = if (effectiveState != OrbState.STANDBY) palette.foreground else palette.secondary,
                     textAlign = TextAlign.Center
                 )
-            }
-
-            if (liveCaption.isNotBlank() && effectiveState != OrbState.STANDBY) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(shape = RoundedCornerShape(18.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Text(
-                        text = liveCaption,
-                        style = CailinTextStyles.body,
-                        color = palette.foreground,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
             }
         }
 
@@ -373,21 +325,15 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 16.dp)
                         .waterGlassPill()
+                        .clickable { onOrbTap() }
                         .padding(horizontal = 18.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Say \"Hey Cailin\" or tap orb",
                         style = CailinTextStyles.statusMono,
-                        color = palette.secondary,
-                        modifier = Modifier.clickable { onOrbTap() }
-                    )
-                    Text(
-                        text = "Ask",
-                        style = CailinTextStyles.actionMono,
-                        color = palette.accent,
-                        modifier = Modifier.clickable { onOpenWorkspace() }
+                        color = palette.secondary
                     )
                 }
             }

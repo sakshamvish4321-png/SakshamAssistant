@@ -8,23 +8,10 @@ import com.google.gson.JsonObject
  */
 object ToolSchemas {
 
-    private val cachedToolsArray: JsonArray by lazy { createToolsArray() }
-
-    fun buildToolsArray(): JsonArray = cachedToolsArray
-
-    private fun createToolsArray(): JsonArray {
+    fun buildToolsArray(): JsonArray {
         val declarations = JsonArray().apply {
-            // Screen tools (8)
-            add(fn("inspect_screen", "Read the current screen's labeled interactive elements for tapping/typing.", emptyMap()))
-            add(
-                fn(
-                    "read_screen",
-                    "Fast live screen reader: extracts full readable text on the current screen (with OCR fallback for images/videos) so you can summarize or read it aloud immediately.",
-                    mapOf(
-                        "mode" to prop("string", "summary, full, or ocr")
-                    )
-                )
-            )
+            // Screen tools (7)
+            add(fn("inspect_screen", "Read the current screen's labeled elements.", emptyMap()))
             add(
                 fn(
                     "tap",
@@ -47,8 +34,7 @@ object ToolSchemas {
                         "label" to prop("string", "Exact label of that element"),
                         "text" to prop("string", "Text to type"),
                         "submit" to prop("boolean", "Submit/search after typing"),
-                        "clear_first" to prop("boolean", "Clear existing text before typing"),
-                        "user_confirmed" to prop("boolean", "True only after user confirmed form submission")
+                        "clear_first" to prop("boolean", "Clear existing text before typing")
                     ),
                     required = listOf("number", "label", "text")
                 )
@@ -179,69 +165,7 @@ object ToolSchemas {
             add(
                 fn(
                     "unlock_device",
-                    "Open the lock screen or unlock the device (verifies owner voiceprint if enabled, or opens PIN/biometric prompt).",
-                    emptyMap()
-                )
-            )
-            add(
-                fn(
-                    "wake_screen",
-                    "Wake up the mobile screen without requiring unlock (shows lock screen or Cailin lock screen assistant).",
-                    mapOf(
-                        "mode" to prop("string", "wake_only, show_lockscreen, or wake_and_assist")
-                    )
-                )
-            )
-            add(
-                fn(
-                    "take_screenshot",
-                    "Capture a screenshot of the current screen.",
-                    emptyMap()
-                )
-            )
-            add(
-                fn(
-                    "open_camera",
-                    "Launch the phone camera for photo, video, or selfie.",
-                    mapOf(
-                        "mode" to prop("string", "photo, video, or selfie")
-                    )
-                )
-            )
-            add(
-                fn(
-                    "set_ai_call_screening",
-                    "Turn unknown-caller AI Call Screening on or off and optionally update custom screening instructions.",
-                    mapOf(
-                        "enabled" to prop("boolean", "True to enable AI call screening, false to disable"),
-                        "custom_instructions" to prop("string", "Optional custom instruction like declining loan calls")
-                    ),
-                    required = listOf("enabled")
-                )
-            )
-            add(
-                fn(
-                    "get_screened_calls",
-                    "List AI-answered or screened calls (saved contacts and unknown callers) with caller info, timestamp, tag, summary, and transcript snippets.",
-                    mapOf(
-                        "limit" to prop("integer", "Maximum calls to return (1 to 20)"),
-                        "query" to prop("string", "Optional caller name, number, or keyword to filter"),
-                        "only_unread" to prop("boolean", "If true, return only unread/new call reports")
-                    )
-                )
-            )
-            add(
-                fn(
-                    "send_call_quick_reply",
-                    "Send a quick reply for the AI to speak to the caller during an active screened call.",
-                    mapOf("text" to prop("string", "Quick reply sentence")),
-                    required = listOf("text")
-                )
-            )
-            add(
-                fn(
-                    "takeover_screened_call",
-                    "Transfer/take over the currently AI-screened call onto the user's phone.",
+                    "Unlock the device when voice matches the enrolled owner voiceprint.",
                     emptyMap()
                 )
             )
@@ -327,17 +251,6 @@ object ToolSchemas {
             )
             add(
                 fn(
-                    "set_gemini_model",
-                    "Change the active Gemini model used for live voice, fast chat, or reasoning.",
-                    mapOf(
-                        "target" to prop("string", "live, fast, or reasoning"),
-                        "model" to prop("string", "Gemini model ID such as gemini-2.5-flash, gemini-2.5-pro, or models/gemini-2.5-flash-native-audio-preview-12-2025")
-                    ),
-                    required = listOf("target", "model")
-                )
-            )
-            add(
-                fn(
                     "save_memory",
                     "Save a persistent personal fact or preference locally (only when Private Mode is off).",
                     mapOf(
@@ -369,186 +282,6 @@ object ToolSchemas {
                     "Execute a user-defined custom command by its trigger phrase.",
                     mapOf("trigger" to prop("string", "Trigger phrase of the custom command")),
                     required = listOf("trigger")
-                )
-            )
-            add(
-                fn(
-                    "search_memories",
-                    "Semantically search encrypted local memories and knowledge base.",
-                    mapOf("query" to prop("string", "Question or topic to look up")),
-                    required = listOf("query")
-                )
-            )
-            add(
-                fn(
-                    "web_search",
-                    "Search the live web and return cited answers.",
-                    mapOf("query" to prop("string", "Search query")),
-                    required = listOf("query")
-                )
-            )
-            add(
-                fn(
-                    "analyze_webpage",
-                    "Fetch and summarize a webpage URL.",
-                    mapOf(
-                        "url" to prop("string", "Webpage URL"),
-                        "question" to prop("string", "What to extract or summarize")
-                    ),
-                    required = listOf("url")
-                )
-            )
-            add(
-                fn(
-                    "get_weather",
-                    "Get live weather and 3-day outlook for a city.",
-                    mapOf("city" to prop("string", "City name")),
-                    required = listOf("city")
-                )
-            )
-            add(
-                fn(
-                    "get_news",
-                    "Fetch latest news headlines by topic.",
-                    mapOf("topic" to prop("string", "Topic such as world, tech, sports, india"))
-                )
-            )
-            add(
-                fn(
-                    "create_reminder",
-                    "Create a local reminder notification after N minutes.",
-                    mapOf(
-                        "title" to prop("string", "Reminder text"),
-                        "delay_minutes" to prop("integer", "Minutes from now (minimum 1)")
-                    ),
-                    required = listOf("title", "delay_minutes")
-                )
-            )
-            add(
-                fn(
-                    "list_reminders",
-                    "List pending and completed reminders.",
-                    emptyMap()
-                )
-            )
-            add(
-                fn(
-                    "complete_reminder",
-                    "Mark a reminder completed by id.",
-                    mapOf("id" to prop("string", "Reminder id")),
-                    required = listOf("id")
-                )
-            )
-            add(
-                fn(
-                    "get_notifications",
-                    "Read recent non-banking notifications if notification access is granted.",
-                    emptyMap()
-                )
-            )
-            add(
-                fn(
-                    "read_clipboard",
-                    "Read current non-sensitive clipboard text when user asks.",
-                    emptyMap()
-                )
-            )
-            add(
-                fn(
-                    "search_files",
-                    "Search device files by name.",
-                    mapOf("query" to prop("string", "Filename keyword")),
-                    required = listOf("query")
-                )
-            )
-            add(
-                fn(
-                    "run_workflow",
-                    "Trigger a saved smart multi-step workflow by name.",
-                    mapOf("name" to prop("string", "Workflow name or trigger")),
-                    required = listOf("name")
-                )
-            )
-            // Smart Call Management & During-Call Assistant tools
-            add(fn("get_call_state", "Get current phone call phase, caller info, duration, mute, speaker, and hold support.", emptyMap()))
-            add(fn("answer_call", "Answer an incoming ringing phone call.", emptyMap()))
-            add(
-                fn(
-                    "reject_call",
-                    "Reject an incoming ringing phone call after user confirmation.",
-                    mapOf("user_confirmed" to prop("boolean", "True after user asked or confirmed rejecting the call"))
-                )
-            )
-            add(
-                fn(
-                    "end_call",
-                    "End the active phone call after user confirmation.",
-                    mapOf("user_confirmed" to prop("boolean", "True after user asked or confirmed ending the call"))
-                )
-            )
-            add(
-                fn(
-                    "set_call_speaker",
-                    "Turn call speakerphone on or off.",
-                    mapOf("on" to prop("boolean", "True for speakerphone, false for earpiece")),
-                    required = listOf("on")
-                )
-            )
-            add(
-                fn(
-                    "set_call_mute",
-                    "Mute or unmute the microphone during an active call.",
-                    mapOf("muted" to prop("boolean", "True to mute microphone, false to unmute")),
-                    required = listOf("muted")
-                )
-            )
-            add(fn("hold_call", "Put the active call on hold where supported.", emptyMap()))
-            add(fn("resume_call", "Resume a held call where supported.", emptyMap()))
-            add(
-                fn(
-                    "search_contacts",
-                    "Search saved contacts by name or phone number.",
-                    mapOf("query" to prop("string", "Contact name or partial number")),
-                    required = listOf("query")
-                )
-            )
-            add(fn("open_contacts", "Open the device Contacts app.", emptyMap()))
-            add(
-                fn(
-                    "create_note",
-                    "Save a quick encrypted note (including during an active call).",
-                    mapOf(
-                        "content" to prop("string", "Note content"),
-                        "title" to prop("string", "Optional short title")
-                    ),
-                    required = listOf("content")
-                )
-            )
-            add(fn("list_notes", "List recent saved notes.", emptyMap()))
-            add(
-                fn(
-                    "check_calendar",
-                    "Check upcoming calendar events when Calendar permission is granted.",
-                    mapOf("hours_ahead" to prop("integer", "Lookahead hours (1 to 168)"))
-                )
-            )
-            add(
-                fn(
-                    "calculate",
-                    "Evaluate an arithmetic math expression silently.",
-                    mapOf("expression" to prop("string", "Arithmetic expression like (1250 * 0.18) + 40")),
-                    required = listOf("expression")
-                )
-            )
-            add(
-                fn(
-                    "prepare_message_draft",
-                    "Save a message draft locally without automatically sending it.",
-                    mapOf(
-                        "recipient" to prop("string", "Contact name or number"),
-                        "message" to prop("string", "Draft message text")
-                    ),
-                    required = listOf("recipient", "message")
                 )
             )
             add(

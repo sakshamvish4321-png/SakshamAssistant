@@ -5,13 +5,11 @@ import com.cailin.assistant.audio.AudioSessionRouter
 import com.cailin.assistant.audio.ChimePlayer
 import com.cailin.assistant.audio.MicRecorder
 import com.cailin.assistant.audio.PcmPlayer
-import com.cailin.assistant.call.CallStateManager
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
-import com.cailin.assistant.data.VoiceEnginePolicy
 import com.cailin.assistant.tools.PromptBuilder
 import com.cailin.assistant.tools.ToolDispatcher
 import com.cailin.assistant.ui.orb.OrbState
@@ -20,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -43,11 +40,7 @@ class LiveVoiceSession(
     private val onAudioLevel: (Float) -> Unit,
     private val onTransientError: (String) -> Unit,
     private val onTaskActiveChanged: (Boolean) -> Unit,
-    private val onEnded: () -> Unit,
-    private val liveModelProvider: () -> String = { CailinConstants.DEFAULT_GEMINI_LIVE_MODEL },
-    private val voicePolicyProvider: () -> VoiceEnginePolicy = { VoiceEnginePolicy.ONLINE_LIVE },
-    private val onLiveTranscript: (speaker: String, text: String) -> Unit = { _, _ -> },
-    private val onPreSetupFailure: ((reason: String, initialPrompt: String?) -> Unit)? = null
+    private val onEnded: () -> Unit
 ) {
     private val appContext = context.applicationContext
     private val router = AudioSessionRouter(appContext)
@@ -58,8 +51,6 @@ class LiveVoiceSession(
     private val lastActivityMs = AtomicLong(0L)
     private val pendingVoiceSwitch = AtomicReference<String?>(null)
     private val pendingInitialPrompt = AtomicReference<String?>(null)
-    private val preSetupLock = Any()
-    private val preSetupQueue = ArrayDeque<ByteArray>(80)
 
     private val micRingLock = Any()
     private val micRing = ByteArray(LIVE_RING_BYTES)
@@ -67,25 +58,13 @@ class LiveVoiceSession(
     private var micRingFilled = 0
 
     private var apiKey: String = ""
-    private var activeModelId: String = CailinConstants.DEFAULT_GEMINI_LIVE_MODEL
-    private val triedModels = LinkedHashSet<String>()
-    private val userSpeechSeen = AtomicBoolean(false)
-    private val modelResponseStarted = AtomicBoolean(false)
-    private var wakeTriggeredSession: Boolean = false
-    private var lastFailureReason: String = ""
     private var client: GeminiLiveClient? = null
     private var micRecorder: MicRecorder? = null
     private var pcmPlayer: PcmPlayer? = null
     private var watchdogJob: Job? = null
-    private var wakeAckJob: Job? = null
     private var toolJob: Job? = null
 
-    fun start(
-        key: String,
-        initialPrompt: String? = null,
-        playChime: Boolean = true,
-        fromWakeWord: Boolean = false
-    ) {
+    fun start(key: String, initialPrompt: String? = null) {
         if (active.getAndSet(true)) return
         apiKey = key.trim()
         if (apiKey.isEmpty()) {
@@ -96,31 +75,16 @@ class LiveVoiceSession(
         }
 
         reconnectAttempts.set(0)
-        triedModels.clear()
-        userSpeechSeen.set(false)
-        modelResponseStarted.set(false)
-        wakeTriggeredSession = fromWakeWord
-        lastFailureReason = ""
-        activeModelId = CailinConstants.normalizeGeminiLiveModel(liveModelProvider())
-        triedModels.add(activeModelId.lowercase())
         pendingVoiceSwitch.set(null)
         pendingInitialPrompt.set(initialPrompt?.trim()?.takeIf { it.isNotEmpty() })
         resetMicRing()
-        synchronized(preSetupLock) { preSetupQueue.clear() }
         toolDispatcher.resetSession()
         securityStore.recordSessionStart()
         lastActivityMs.set(System.currentTimeMillis())
 
         onState(OrbState.THINKING)
-        // Start WebSocket handshake in parallel with audio setup for minimum first-byte latency.
-        openSocket(preferences.getVoice())
-        val callOngoing = CallStateManager.get(appContext).isCallActiveOrRinging()
-        if (!callOngoing) {
-            router.acquire()
-            if (playChime) {
-                ChimePlayer.playConnectChime()
-            }
-        }
+        router.acquire()
+        ChimePlayer.playConnectChime()
 
         val player = PcmPlayer(
             onAudioLevel = { lvl -> onAudioLevel(lvl) },
@@ -131,28 +95,14 @@ class LiveVoiceSession(
             }
         )
         pcmPlayer = player
-        if (!callOngoing) {
-            player.start()
-        }
+        player.start()
 
         val recorder = MicRecorder(
             onChunk = { chunk ->
                 appendMicRing(chunk)
-                if (!active.get()) return@MicRecorder
+                if (!active.get() || !setupReady.get()) return@MicRecorder
                 val energy = estimateActiveAudio(chunk)
-                if (energy) {
-                    lastActivityMs.set(System.currentTimeMillis())
-                    if (setupReady.get()) {
-                        userSpeechSeen.set(true)
-                    }
-                }
-                if (!setupReady.get()) {
-                    synchronized(preSetupLock) {
-                        if (preSetupQueue.size >= 75) preSetupQueue.removeFirst()
-                        preSetupQueue.addLast(chunk)
-                    }
-                    return@MicRecorder
-                }
+                if (energy) lastActivityMs.set(System.currentTimeMillis())
                 client?.sendJson(LiveProtocol.buildAudioChunk(chunk))
             },
             onAudioLevel = { lvl ->
@@ -173,6 +123,7 @@ class LiveVoiceSession(
             return
         }
 
+        openSocket(preferences.getVoice())
         startWatchdog()
     }
 
@@ -225,15 +176,10 @@ class LiveVoiceSession(
             customCommands = personalizationStore.commands.value,
             privateMode = isPrivate
         )
-        val selectedModel = activeModelId
-        val silenceMs = if (voicePolicyProvider() == VoiceEnginePolicy.FAST_LIVE) 150 else 220
         val setupPayload = LiveProtocol.buildSetupPayload(
             voiceName = voiceName,
             systemInstruction = systemInstruction,
-            includeTools = true,
-            includeOutputTranscription = true,
-            modelId = selectedModel,
-            silenceDurationMs = silenceMs
+            includeTools = true
         )
         val liveClient = GeminiLiveClient { event ->
             handleEvent(event)
@@ -250,51 +196,14 @@ class LiveVoiceSession(
                 reconnectAttempts.set(0)
                 lastActivityMs.set(System.currentTimeMillis())
                 onState(OrbState.LISTENING)
-                val buffered = synchronized(preSetupLock) {
-                    val copy = preSetupQueue.toList()
-                    preSetupQueue.clear()
-                    copy
-                }
-                for (pcm in buffered) {
-                    client?.sendJson(LiveProtocol.buildAudioChunk(pcm))
-                }
-                val initial = pendingInitialPrompt.getAndSet(null)
-                if (initial != null) {
-                    userSpeechSeen.set(true)
-                    client?.sendJson(LiveProtocol.buildUserTextTurn(initial))
-                } else if (wakeTriggeredSession) {
-                    wakeAckJob?.cancel()
-                    wakeAckJob = scope.launch(Dispatchers.IO) {
-                        delay(750L)
-                        if (active.get() && setupReady.get() && !userSpeechSeen.get() && !modelResponseStarted.get()) {
-                            client?.sendJson(
-                                LiveProtocol.buildUserTextTurn(
-                                    "The user just woke you up by saying 'Hey Cailin' and is waiting. Respond right now in 2 to 4 short warm words (such as 'Yes, listening?' or 'Haan boliye?') and wait for their request."
-                                )
-                            )
-                        }
-                    }
+                pendingInitialPrompt.getAndSet(null)?.let { promptText ->
+                    client?.sendJson(LiveProtocol.buildUserTextTurn(promptText))
                 }
             }
 
             is LiveEvent.AudioChunk -> {
-                modelResponseStarted.set(true)
                 lastActivityMs.set(System.currentTimeMillis())
-                if (!CallStateManager.get(appContext).isCallActiveOrRinging()) {
-                    pcmPlayer?.enqueue(event.pcmBytes)
-                }
-            }
-
-            is LiveEvent.InputTranscript -> {
-                userSpeechSeen.set(true)
-                lastActivityMs.set(System.currentTimeMillis())
-                onLiveTranscript("user", event.text)
-            }
-
-            is LiveEvent.OutputTranscript -> {
-                modelResponseStarted.set(true)
-                lastActivityMs.set(System.currentTimeMillis())
-                onLiveTranscript("assistant", event.text)
+                pcmPlayer?.enqueue(event.pcmBytes)
             }
 
             is LiveEvent.Interrupted -> {
@@ -318,7 +227,6 @@ class LiveVoiceSession(
             }
 
             is LiveEvent.ToolCall -> {
-                modelResponseStarted.set(true)
                 lastActivityMs.set(System.currentTimeMillis())
                 onState(OrbState.THINKING)
                 onTaskActiveChanged(true)
@@ -350,12 +258,8 @@ class LiveVoiceSession(
 
             is LiveEvent.Closed -> {
                 if (closingForSwitch.get()) return
-                if (!setupReady.get() && (event.code == 1007 || event.code == 1008) && tryFallbackModel()) {
-                    return
-                }
                 if (event.code == 1007 || event.code == 1008 || event.code == 1011 || event.code == 1002) {
-                    lastFailureReason = "socket ${event.code}"
-                    onTransientError(lastFailureReason)
+                    onTransientError("socket ${event.code}")
                     stopInternal(notifyEnded = true)
                 } else if (event.code != 1000) {
                     tryReconnect("socket ${event.code}")
@@ -367,11 +271,7 @@ class LiveVoiceSession(
             is LiveEvent.Failure -> {
                 if (closingForSwitch.get()) return
                 val msg = event.message
-                if (!setupReady.get() && (msg.contains("404") || msg.contains("400")) && tryFallbackModel()) {
-                    return
-                }
                 if (msg.contains("401") || msg.contains("403") || msg.contains("400")) {
-                    lastFailureReason = msg
                     onTransientError(msg)
                     stopInternal(notifyEnded = true)
                 } else {
@@ -390,28 +290,10 @@ class LiveVoiceSession(
         openSocket(nextVoice)
     }
 
-    private fun tryFallbackModel(): Boolean {
-        if (!active.get()) return false
-        val fallback = CailinConstants.GEMINI_LIVE_MODEL_PRESETS.firstOrNull {
-            it.lowercase() !in triedModels
-        } ?: return false
-        triedModels.add(fallback.lowercase())
-        activeModelId = fallback
-        closingForSwitch.set(true)
-        client?.close()
-        scope.launch(Dispatchers.IO) {
-            if (active.get()) {
-                openSocket(preferences.getVoice())
-            }
-        }
-        return true
-    }
-
     private fun tryReconnect(reason: String) {
         if (!active.get()) return
         val attempt = reconnectAttempts.incrementAndGet()
         if (attempt > CailinConstants.MAX_RECONNECT_RETRIES) {
-            lastFailureReason = reason
             onTransientError(reason)
             stopInternal(notifyEnded = true)
             return
@@ -449,25 +331,13 @@ class LiveVoiceSession(
         var peaks = 0
         while (i + 1 < bytes.size) {
             val sample = ((bytes[i + 1].toInt() shl 8) or (bytes[i].toInt() and 0xFF)).toShort()
-            if (sample > 750 || sample < -750) {
+            if (sample > 1100 || sample < -1100) {
                 peaks++
-                if (peaks > 8) return true
+                if (peaks > 12) return true
             }
             i += 4
         }
         return false
-    }
-
-    fun isActive(): Boolean = active.get()
-
-    fun sendUserPrompt(text: String): Boolean {
-        val clean = text.trim()
-        if (clean.isEmpty() || !active.get()) return false
-        if (setupReady.get()) {
-            return client?.sendJson(LiveProtocol.buildUserTextTurn(clean)) ?: false
-        }
-        pendingInitialPrompt.set(clean)
-        return true
     }
 
     fun requestStop() {
@@ -477,13 +347,9 @@ class LiveVoiceSession(
 
     private fun stopInternal(notifyEnded: Boolean) {
         if (!active.getAndSet(false)) return
-        val failedBeforeSetup = !setupReady.get() && !modelResponseStarted.get() && lastFailureReason.isNotBlank()
-        val failedPrompt = pendingInitialPrompt.getAndSet(null)
         setupReady.set(false)
         watchdogJob?.cancel()
         watchdogJob = null
-        wakeAckJob?.cancel()
-        wakeAckJob = null
         toolJob?.cancel()
         toolJob = null
         onTaskActiveChanged(false)
@@ -498,12 +364,8 @@ class LiveVoiceSession(
             resetMicRing()
             toolDispatcher.clearHistory()
         }
-        synchronized(preSetupLock) { preSetupQueue.clear() }
         onAudioLevel(0f)
         onState(OrbState.STANDBY)
-        if (failedBeforeSetup && wakeTriggeredSession) {
-            onPreSetupFailure?.invoke(lastFailureReason, failedPrompt)
-        }
         if (notifyEnded) onEnded()
     }
 

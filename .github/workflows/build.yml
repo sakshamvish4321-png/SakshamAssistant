@@ -98,15 +98,12 @@ jobs:
             "releaseDate": "$(date -u +%Y-%m-%d)",
             "mandatory": false,
             "newFeatures": [
-              "Instant spoken & visual response when saying 'Hey Cailin' alone (Gemini Live auto-acknowledgement + offline TTS fallback)",
-              "Expanded Vosk Gr.fst acoustic vocabulary coverage for 'Hey Cailin' / 'Hey Cailon' while keeping strict Hey-prefix isolation",
-              "Rock-solid wake word auto-restart with Audio HAL cooldown, pre-setup model preset cycling, and OfflineTtsEngine safety timeouts",
-              "Pinned expectedCertSha256 & SHA-256 APK verification in CI releases and in-app OTA updater"
+              "Pure Cailin v2.0.0 feature set (Gemini Live voice, Vosk wake word, Voice Match unlock, Accessibility phone control, Personalization, Security & Privacy suite)",
+              "Retained full v6.6.0 Google Pixel + Water Glass UI, Sakura Petal Orbit graphics, reactive 3D Fibonacci orb, and launcher icon",
+              "Retained verified in-place OTA Update Center with SHA-256 checksum and signing certificate verification"
             ],
             "bugFixes": [
-              "Fixed v6.5.0 silent response when saying 'Hey Cailin' without a trailing command (both Gemini Live & offline STT timeout)",
-              "Fixed Vosk missing 'Hey Cailin' when US-English model mapped 'Cailin' to in-graph neighbors like 'kellan', 'callan', 'keeling', 'allen', 'galen'",
-              "Fixed auto-restart deadlock caused by liveSessionTransitionPending race, 80-140ms mic release timing, and OfflineTtsEngine speak() failures"
+              "Removed v3.0.0-v6.6.0 extra modules (calling assistant, call screening, workspace, multi-LLM router, control center, reliability dashboard, wake word manager, backend)"
             ],
             "releaseNotes": "Cailin ${VER_NAME} (versionCode=${VER_CODE})"
           }

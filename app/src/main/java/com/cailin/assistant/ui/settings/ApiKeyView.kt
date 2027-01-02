@@ -33,12 +33,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun ApiKeyView(
     initialKey: String,
-    activeLiveModel: String = "",
-    onOpenModels: () -> Unit = {},
     onSave: (String) -> Unit,
     onClear: () -> Unit,
     onCancel: () -> Unit,
-    onTest: suspend (String) -> Pair<Boolean, String>
+    onTest: suspend (String) -> Boolean
 ) {
     val palette = LocalCailinPalette.current
     val hairline = with(LocalDensity.current) { 1.toDp() }
@@ -151,8 +149,8 @@ fun ApiKeyView(
                     testStatus = ""
                     val candidate = keyText
                     scope.launch {
-                        val (ok, detail) = onTest(candidate)
-                        testStatus = if (detail.isNotBlank()) detail else if (ok) "ok" else "failed"
+                        val ok = onTest(candidate)
+                        testStatus = if (ok) "ok" else "failed"
                         testing = false
                     }
                 }
@@ -164,27 +162,6 @@ fun ApiKeyView(
                 color = palette.foreground,
                 modifier = Modifier.clickable { onSave(keyText) }
             )
-        }
-
-        if (activeLiveModel.isNotBlank()) {
-            Spacer(modifier = Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "live model: ${activeLiveModel.removePrefix("models/")}",
-                    style = CailinTextStyles.statusMono,
-                    color = palette.secondary
-                )
-                Text(
-                    text = "change ->",
-                    style = CailinTextStyles.actionMono,
-                    color = palette.accent,
-                    modifier = Modifier.clickable { onOpenModels() }
-                )
-            }
         }
 
         if (testStatus.isNotEmpty()) {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,15 +37,9 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.cailin.assistant.ai.GeminiCatalogResult
-import com.cailin.assistant.call.ActiveCallSnapshot
-import com.cailin.assistant.call.CallControlMode
-import com.cailin.assistant.call.DuringCallVoicePolicy
 import com.cailin.assistant.data.CommandActionType
 import com.cailin.assistant.data.CustomCommand
 import com.cailin.assistant.data.DeletionScope
-import com.cailin.assistant.data.DiagnosticEvent
-import com.cailin.assistant.data.LlmRouterConfig
 import com.cailin.assistant.data.MemoryEntry
 import com.cailin.assistant.data.MigrationOutcome
 import com.cailin.assistant.data.OrbColorMode
@@ -53,12 +48,6 @@ import com.cailin.assistant.data.PersonalizationSettings
 import com.cailin.assistant.data.PersonalityPreset
 import com.cailin.assistant.data.SecuritySettings
 import com.cailin.assistant.data.ThemePreset
-import com.cailin.assistant.data.VoiceEnginePolicy
-import com.cailin.assistant.data.WakeListeningMode
-import com.cailin.assistant.data.WakeWordConfig
-import com.cailin.assistant.service.AssistantControlState
-import com.cailin.assistant.ui.orb.OrbState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import com.cailin.assistant.ui.theme.CailinTextStyles
 import com.cailin.assistant.ui.theme.LocalCailinPalette
 import com.cailin.assistant.ui.theme.liquidGlassSurface
@@ -73,12 +62,10 @@ import com.cailin.assistant.update.UpdateManifest
 import com.cailin.assistant.update.UpdateSettings
 import com.cailin.assistant.update.UpdateSourceType
 import com.cailin.assistant.wake.VoiceMatchResult
-import com.cailin.assistant.wake.WakeEngineStatus
 
 private enum class SettingsPage {
     MAIN,
     API_KEY,
-    GEMINI_MODELS,
     VOICE,
     VOICE_MATCH,
     ACCESSIBILITY,
@@ -86,14 +73,12 @@ private enum class SettingsPage {
     SECURITY,
     PERMISSIONS,
     MEMORIES,
-    WAKE_WORDS,
-    CONTROL_CENTER,
-    RELIABILITY,
     UPDATE_CENTER
 }
 
 /**
- * Full-screen monochrome settings separated by 1 px hairlines.
+ * Google Pixel + Water Glass Settings Screen (v6.6.0 UI)
+ * containing ONLY Cailin v2.0.0 settings plus the OTA Update Center.
  */
 @Composable
 fun SettingsScreen(
@@ -104,14 +89,13 @@ fun SettingsScreen(
     darkTheme: Boolean,
     hasVoicePrint: Boolean,
     voiceMatchEnabled: Boolean,
-    wakeGuardEnabled: Boolean = false,
     hasMicPermission: () -> Boolean,
     isAccessibilityConnected: () -> Boolean,
     isAccessibilityConfigured: () -> Boolean,
     onBack: () -> Unit,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
-    onTestApiKey: suspend (String) -> Pair<Boolean, String>,
+    onTestApiKey: suspend (String) -> Boolean,
     onSelectVoice: (String) -> Unit,
     onPreviewVoice: (String) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
@@ -123,9 +107,6 @@ fun SettingsScreen(
     onEnrollVoiceSamples: (List<ByteArray>) -> Boolean,
     onTestVoiceMatch: (ByteArray) -> VoiceMatchResult,
     onToggleVoiceMatch: (Boolean) -> Unit,
-    onToggleWakeGuard: (Boolean) -> Unit = {},
-    voiceMatchThreshold: Float = 0.68f,
-    onChangeVoiceMatchThreshold: (Float) -> Unit = {},
     onClearVoicePrint: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -166,36 +147,9 @@ fun SettingsScreen(
     onClearAllMemories: () -> Unit = {},
     onExportPlainJson: () -> Unit = {},
     onExportEncrypted: (String) -> Unit = {},
-    onRestorePlainJson: () -> Unit = {},
-    onRestoreEncrypted: (String) -> Unit = {},
     onDeleteData: (DeletionScope) -> Unit = {},
-    startInControlCenter: Boolean = false,
     startInUpdateCenter: Boolean = false,
-    startInReliability: Boolean = false,
-    controlState: AssistantControlState = AssistantControlState(),
-    callSnapshot: ActiveCallSnapshot = ActiveCallSnapshot(),
-    callControlMode: CallControlMode = CallControlMode.COMPANION_TELEPHONY,
-    isDefaultDialer: Boolean = false,
-    inCallServiceConnected: Boolean = false,
-    hasPhonePermissions: Boolean = false,
-    hasContactsPermission: Boolean = false,
-    hasCalendarPermission: Boolean = false,
-    hasNotificationPermission: Boolean = false,
-    hasNotificationListener: Boolean = false,
-    hasOverlayPermission: Boolean = false,
-    onStopAiProcessing: () -> Unit = {},
-    onToggleVoicePause: () -> Unit = {},
-    onToggleAutomationPause: () -> Unit = {},
-    onResumeAssistant: () -> Unit = {},
-    onRequestPhonePermissions: () -> Unit = {},
-    onRequestDefaultDialer: () -> Unit = {},
-    onRequestNotificationPermission: () -> Unit = {},
-    onOpenNotificationListenerSettings: () -> Unit = {},
-    onOpenOverlaySettings: () -> Unit = {},
-    onRequestCalendarPermission: () -> Unit = {},
-    onSelectDuringCallVoicePolicy: (DuringCallVoicePolicy) -> Unit = {},
-    onOpenCallScreen: () -> Unit = {},
-    installedVersionInfo: InstalledVersionInfo = InstalledVersionInfo("com.cailin.assistant", "5.2.0", 9L, emptyList()),
+    installedVersionInfo: InstalledVersionInfo = InstalledVersionInfo("com.cailin.assistant", "6.7.0", 17L, emptyList()),
     updateSettings: UpdateSettings = UpdateSettings(),
     latestManifest: UpdateManifest? = null,
     updateAvailable: Boolean = false,
@@ -219,62 +173,6 @@ fun SettingsScreen(
     onToggleUpdateNotifications: (Boolean) -> Unit = {},
     onSelectUpdateSourceType: (UpdateSourceType) -> Unit = {},
     onSaveCustomUpdateUrl: (String) -> Unit = {},
-    wakeWordConfig: WakeWordConfig = WakeWordConfig(),
-    wakeEngineStatus: WakeEngineStatus = WakeEngineStatus(),
-    orbState: OrbState = OrbState.STANDBY,
-    serviceRunning: Boolean = false,
-    startOnBoot: Boolean = true,
-    continuousListening: Boolean = true,
-    batteryUnrestricted: Boolean = false,
-    isOnline: Boolean = true,
-    routerConfig: LlmRouterConfig = LlmRouterConfig(),
-    voiceSpeed: Float = 1.0f,
-    voicePitch: Float = 1.04f,
-    sakuraEnabled: Boolean = true,
-    sakuraPerfMode: String = "high",
-    reducedMotion: Boolean = false,
-    diagnostics: List<DiagnosticEvent> = emptyList(),
-    onAddWakeWord: (String, String) -> Unit = { _, _ -> },
-    onEditWakeWord: (String, String) -> Unit = { _, _ -> },
-    onDeleteWakeWord: (String) -> Unit = {},
-    onToggleWakeEntry: (String) -> Unit = {},
-    onSetDefaultWake: (String) -> Unit = {},
-    onSetWakeSensitivity: (Float) -> Unit = {},
-    onSetWakeLanguage: (String) -> Unit = {},
-    onSetWakeListeningMode: (WakeListeningMode) -> Unit = {},
-    onToggleWakeSound: (Boolean) -> Unit = {},
-    onToggleAutoRestartAfterWake: (Boolean) -> Unit = {},
-    onStartWakeTest: (List<String>, (String) -> Unit, (String) -> Unit, (String) -> Unit) -> Boolean = { _, _, _, _ -> false },
-    onStopWakeTest: () -> Unit = {},
-    onToggleService: (Boolean) -> Unit = {},
-    onToggleStartOnBoot: (Boolean) -> Unit = {},
-    onToggleContinuousListening: (Boolean) -> Unit = {},
-    onOpenBatterySettings: () -> Unit = {},
-    onSelectVoiceEngine: (VoiceEnginePolicy) -> Unit = {},
-    onSetVoiceSpeed: (Float) -> Unit = {},
-    onSetVoicePitch: (Float) -> Unit = {},
-    onToggleSakura: (Boolean) -> Unit = {},
-    onSelectSakuraPerf: (String) -> Unit = {},
-    onToggleReducedMotion: (Boolean) -> Unit = {},
-    onOpenAiScreening: () -> Unit = {},
-    hasCallScreeningRole: Boolean = false,
-    aiScreeningEnabled: Boolean = false,
-    onRequestCallScreeningRole: () -> Unit = {},
-    wakeScreenOnHeyCailin: Boolean = true,
-    autoDismissSwipeLock: Boolean = true,
-    lockscreenQuickAssist: Boolean = true,
-    onToggleWakeScreenOnHeyCailin: (Boolean) -> Unit = {},
-    onToggleAutoDismissSwipeLock: (Boolean) -> Unit = {},
-    onToggleLockscreenQuickAssist: (Boolean) -> Unit = {},
-    onTestWakeScreen: () -> Unit = {},
-    onTestUnlockScreen: () -> Unit = {},
-    onClearDiagnostics: () -> Unit = {},
-    onSaveGeminiModels: (fast: String, reasoning: String, live: String) -> Unit = { _, _, _ -> },
-    onFetchGeminiCatalog: suspend () -> GeminiCatalogResult = { GeminiCatalogResult(false) },
-    onTestGeminiLiveModel: suspend (String) -> Pair<Boolean, String> = { false to "unavailable" },
-    lastCrashReport: String = "",
-    onCopyCrashReport: (String) -> Unit = {},
-    onClearCrashReport: () -> Unit = {},
     onSetUpdateCheckIntervalHours: (Int) -> Unit = {},
     onSaveUpdateGithubRepo: (String) -> Unit = {},
     onSaveUpdateGithubToken: (String) -> Unit = {},
@@ -284,14 +182,9 @@ fun SettingsScreen(
     val hairline = with(LocalDensity.current) { 1.toDp() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var page by remember(startInControlCenter, startInUpdateCenter, startInReliability) {
+    var page by remember(startInUpdateCenter) {
         mutableStateOf(
-            when {
-                startInUpdateCenter -> SettingsPage.UPDATE_CENTER
-                startInReliability -> SettingsPage.RELIABILITY
-                startInControlCenter -> SettingsPage.CONTROL_CENTER
-                else -> SettingsPage.MAIN
-            }
+            if (startInUpdateCenter) SettingsPage.UPDATE_CENTER else SettingsPage.MAIN
         )
     }
     var phoneControlConnected by remember { mutableStateOf(isAccessibilityConnected()) }
@@ -376,12 +269,6 @@ fun SettingsScreen(
                                 onClick = { onRequestApiKeyAccess { page = SettingsPage.API_KEY } }
                             )
                             SettingsRow(
-                                label = "Gemini Models",
-                                value = routerConfig.effectiveGeminiLiveModel().removePrefix("models/"),
-                                hairline = hairline,
-                                onClick = { page = SettingsPage.GEMINI_MODELS }
-                            )
-                            SettingsRow(
                                 label = "Voice",
                                 value = selectedVoice,
                                 hairline = hairline,
@@ -410,12 +297,6 @@ fun SettingsScreen(
                                 onClick = { onToggleWakeWord(!wakeWordEnabled) }
                             )
                             SettingsRow(
-                                label = "Wake Word Manager",
-                                value = "${wakeWordConfig.entries.count { it.enabled }} active",
-                                hairline = hairline,
-                                onClick = { page = SettingsPage.WAKE_WORDS }
-                            )
-                            SettingsRow(
                                 label = "Voice Match Unlock",
                                 value = when {
                                     voiceMatchEnabled && hasVoicePrint -> "on"
@@ -431,28 +312,6 @@ fun SettingsScreen(
                                 hairline = hairline,
                                 showDivider = false,
                                 onClick = { page = SettingsPage.SECURITY }
-                            )
-                        }
-
-                        SectionLabel("Cailin Calling Assistant")
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassSurface(shape = RoundedCornerShape(22.dp))
-                                .padding(horizontal = 16.dp)
-                        ) {
-                            SettingsRow(
-                                label = "Cailin Call Assistant",
-                                value = if (isDefaultDialer) "default dialer" else "companion",
-                                hairline = hairline,
-                                onClick = onOpenCallScreen
-                            )
-                            SettingsRow(
-                                label = "Cailin Call Screening",
-                                value = if (aiScreeningEnabled) "on" else "off",
-                                hairline = hairline,
-                                showDivider = false,
-                                onClick = onOpenAiScreening
                             )
                         }
 
@@ -486,18 +345,6 @@ fun SettingsScreen(
                                 }
                             )
                             SettingsRow(
-                                label = "Control Center",
-                                value = if (serviceRunning) "running" else "standby",
-                                hairline = hairline,
-                                onClick = { page = SettingsPage.CONTROL_CENTER }
-                            )
-                            SettingsRow(
-                                label = "Reliability & Permissions",
-                                value = controlState.accessibilityStatus.label,
-                                hairline = hairline,
-                                onClick = { page = SettingsPage.RELIABILITY }
-                            )
-                            SettingsRow(
                                 label = "Update Center",
                                 value = if (updateAvailable && latestManifest != null) {
                                     "new v${latestManifest.latestVersionName}"
@@ -516,28 +363,13 @@ fun SettingsScreen(
                 SettingsPage.API_KEY -> {
                     ApiKeyView(
                         initialKey = currentApiKey,
-                        activeLiveModel = routerConfig.effectiveGeminiLiveModel(),
-                        onOpenModels = { page = SettingsPage.GEMINI_MODELS },
                         onSave = { key ->
                             onSaveApiKey(key)
                             page = SettingsPage.MAIN
                         },
-                        onClear = {
-                            onClearApiKey()
-                        },
+                        onClear = { onClearApiKey() },
                         onCancel = { page = SettingsPage.MAIN },
                         onTest = onTestApiKey
-                    )
-                }
-
-                SettingsPage.GEMINI_MODELS -> {
-                    GeminiModelsScreen(
-                        config = routerConfig,
-                        hasApiKey = currentApiKey.isNotBlank(),
-                        onSaveModels = onSaveGeminiModels,
-                        onFetchCatalog = onFetchGeminiCatalog,
-                        onTestLiveModel = onTestGeminiLiveModel,
-                        onBack = { page = SettingsPage.MAIN }
                     )
                 }
 
@@ -554,8 +386,6 @@ fun SettingsScreen(
                     VoiceMatchScreen(
                         hasVoicePrint = hasVoicePrint,
                         voiceMatchEnabled = voiceMatchEnabled,
-                        wakeGuardEnabled = wakeGuardEnabled,
-                        threshold = voiceMatchThreshold,
                         hasMicPermission = hasMicPermission,
                         onRequestMicPermission = onRequestMicPermission,
                         onPauseWakeWord = onPauseWakeWord,
@@ -564,8 +394,6 @@ fun SettingsScreen(
                         onEnrollSamples = onEnrollVoiceSamples,
                         onTestMatch = onTestVoiceMatch,
                         onToggleEnabled = onToggleVoiceMatch,
-                        onToggleWakeGuard = onToggleWakeGuard,
-                        onChangeThreshold = onChangeVoiceMatchThreshold,
                         onClearVoicePrint = onClearVoicePrint,
                         onBack = { page = SettingsPage.MAIN }
                     )
@@ -624,8 +452,6 @@ fun SettingsScreen(
                         onOpenMemories = { page = SettingsPage.MEMORIES },
                         onExportPlainJson = onExportPlainJson,
                         onExportEncrypted = onExportEncrypted,
-                        onRestorePlainJson = onRestorePlainJson,
-                        onRestoreEncrypted = onRestoreEncrypted,
                         onDeleteData = onDeleteData,
                         onBack = { page = SettingsPage.MAIN }
                     )
@@ -648,130 +474,6 @@ fun SettingsScreen(
                         onRemoveMemory = onRemoveMemory,
                         onClearAllMemories = onClearAllMemories,
                         onBack = { page = SettingsPage.SECURITY }
-                    )
-                }
-
-                SettingsPage.WAKE_WORDS -> {
-                    WakeWordManagerScreen(
-                        wakeEnabled = wakeWordEnabled,
-                        hasMicPermission = hasMicPermission,
-                        config = wakeWordConfig,
-                        engineStatus = wakeEngineStatus,
-                        onToggleWakeEnabled = onToggleWakeWord,
-                        onRequestMicPermission = onRequestMicPermission,
-                        onAddWakeWord = onAddWakeWord,
-                        onEditWakeWord = onEditWakeWord,
-                        onDeleteWakeWord = onDeleteWakeWord,
-                        onToggleEntry = onToggleWakeEntry,
-                        onSetDefault = onSetDefaultWake,
-                        onSetSensitivity = onSetWakeSensitivity,
-                        onSetLanguage = onSetWakeLanguage,
-                        onSetListeningMode = onSetWakeListeningMode,
-                        onToggleActivationSound = onToggleWakeSound,
-                        onToggleAutoRestartAfterWake = onToggleAutoRestartAfterWake,
-                        hasOverlayPermission = hasOverlayPermission,
-                        onOpenOverlaySettings = onOpenOverlaySettings,
-                        onStartLiveTest = onStartWakeTest,
-                        onStopLiveTest = onStopWakeTest,
-                        onBack = { page = SettingsPage.MAIN }
-                    )
-                }
-
-                SettingsPage.CONTROL_CENTER -> {
-                    ControlCenterScreen(
-                        orbState = orbState,
-                        wakeStatus = wakeEngineStatus,
-                        hasMicPermission = hasMicPermission(),
-                        serviceRunning = serviceRunning,
-                        startOnBoot = startOnBoot,
-                        continuousListening = continuousListening,
-                        batteryUnrestricted = batteryUnrestricted,
-                        isOnline = isOnline,
-                        routerConfig = routerConfig,
-                        voiceSpeed = voiceSpeed,
-                        voicePitch = voicePitch,
-                        sakuraEnabled = sakuraEnabled,
-                        sakuraPerfMode = sakuraPerfMode,
-                        reducedMotion = reducedMotion,
-                        diagnostics = diagnostics,
-                        onRequestMicPermission = onRequestMicPermission,
-                        onToggleService = onToggleService,
-                        onToggleStartOnBoot = onToggleStartOnBoot,
-                        onToggleContinuousListening = onToggleContinuousListening,
-                        onOpenBatterySettings = onOpenBatterySettings,
-                        onSelectVoiceEngine = onSelectVoiceEngine,
-                        onSetVoiceSpeed = onSetVoiceSpeed,
-                        onSetVoicePitch = onSetVoicePitch,
-                        onToggleSakura = onToggleSakura,
-                        onSelectSakuraPerf = onSelectSakuraPerf,
-                        onToggleReducedMotion = onToggleReducedMotion,
-                        onOpenWakeWordSettings = { page = SettingsPage.WAKE_WORDS },
-                        onOpenPersonalization = { page = SettingsPage.PERSONALIZATION },
-                        controlState = controlState,
-                        onStopAiProcessing = onStopAiProcessing,
-                        onToggleVoicePause = onToggleVoicePause,
-                        onToggleAutomationPause = onToggleAutomationPause,
-                        onResumeAssistant = onResumeAssistant,
-                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                        onOpenReliabilityDashboard = { page = SettingsPage.RELIABILITY },
-                        onOpenUpdateCenter = { page = SettingsPage.UPDATE_CENTER },
-                        onOpenCallScreen = onOpenCallScreen,
-                        onOpenAiScreening = onOpenAiScreening,
-                        wakeScreenOnHeyCailin = wakeScreenOnHeyCailin,
-                        autoDismissSwipeLock = autoDismissSwipeLock,
-                        lockscreenQuickAssist = lockscreenQuickAssist,
-                        onToggleWakeScreenOnHeyCailin = onToggleWakeScreenOnHeyCailin,
-                        onToggleAutoDismissSwipeLock = onToggleAutoDismissSwipeLock,
-                        onToggleLockscreenQuickAssist = onToggleLockscreenQuickAssist,
-                        onTestWakeScreen = onTestWakeScreen,
-                        onTestUnlockScreen = onTestUnlockScreen,
-                        onOpenGeminiModels = { page = SettingsPage.GEMINI_MODELS },
-                        lastCrashReport = lastCrashReport,
-                        onCopyCrashReport = onCopyCrashReport,
-                        onClearCrashReport = onClearCrashReport,
-                        onClearDiagnostics = onClearDiagnostics,
-                        onBack = { page = SettingsPage.MAIN }
-                    )
-                }
-
-                SettingsPage.RELIABILITY -> {
-                    ReliabilityDashboardScreen(
-                        controlState = controlState,
-                        callSnapshot = callSnapshot,
-                        callControlMode = callControlMode,
-                        isDefaultDialer = isDefaultDialer,
-                        inCallServiceConnected = inCallServiceConnected,
-                        hasPhonePermissions = hasPhonePermissions,
-                        hasContactsPermission = hasContactsPermission,
-                        hasCalendarPermission = hasCalendarPermission,
-                        hasMicPermission = hasMicPermission(),
-                        hasNotificationPermission = hasNotificationPermission,
-                        hasNotificationListener = hasNotificationListener,
-                        hasOverlayPermission = hasOverlayPermission,
-                        backgroundServiceRunning = serviceRunning,
-                        batteryUnrestricted = batteryUnrestricted,
-                        wakeStatus = wakeEngineStatus,
-                        onStopAiProcessing = onStopAiProcessing,
-                        onToggleVoicePause = onToggleVoicePause,
-                        onToggleAutomationPause = onToggleAutomationPause,
-                        onResumeAssistant = onResumeAssistant,
-                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                        onRequestPhonePermissions = onRequestPhonePermissions,
-                        onRequestDefaultDialer = onRequestDefaultDialer,
-                        onRequestMicPermission = onRequestMicPermission,
-                        onRequestNotificationPermission = onRequestNotificationPermission,
-                        onOpenNotificationListenerSettings = onOpenNotificationListenerSettings,
-                        onToggleBackgroundService = { onToggleService(!serviceRunning) },
-                        onOpenOverlaySettings = onOpenOverlaySettings,
-                        onRequestCalendarPermission = onRequestCalendarPermission,
-                        onSelectDuringCallVoicePolicy = onSelectDuringCallVoicePolicy,
-                        onOpenCallScreen = onOpenCallScreen,
-                        hasCallScreeningRole = hasCallScreeningRole,
-                        aiScreeningEnabled = aiScreeningEnabled,
-                        voiceMatchEnrolled = hasVoicePrint,
-                        onRequestCallScreeningRole = onRequestCallScreeningRole,
-                        onOpenAiScreening = onOpenAiScreening,
-                        onBack = { page = SettingsPage.MAIN }
                     )
                 }
 

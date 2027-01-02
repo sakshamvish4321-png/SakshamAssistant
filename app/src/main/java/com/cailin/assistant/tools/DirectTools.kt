@@ -1,6 +1,5 @@
 package com.cailin.assistant.tools
 
-import android.accessibilityservice.AccessibilityService
 import android.Manifest
 import android.app.KeyguardManager
 import android.app.NotificationManager
@@ -19,40 +18,18 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.AlarmClock
 import android.provider.ContactsContract
-import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
-import com.cailin.assistant.agent.AutonomousAgentEngine
-import com.cailin.assistant.agent.WorkflowAndSchedulerStore
-import com.cailin.assistant.assistant.CalculatorEngine
-import com.cailin.assistant.assistant.CalendarHelper
-import com.cailin.assistant.assistant.CallNotesStore
-import com.cailin.assistant.assistant.MessageDraftStore
-import com.cailin.assistant.call.CallStateManager
-import com.cailin.assistant.call.ContactsHelper
-import com.cailin.assistant.callscreening.AiCallScreeningClient
-import com.cailin.assistant.callscreening.AiCallScreeningStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
-import com.cailin.assistant.data.ChatHistoryStore
 import com.cailin.assistant.data.CommandActionType
-import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
 import com.cailin.assistant.service.CailinAccessibilityService
-import com.cailin.assistant.service.CailinNotificationListener
-import com.cailin.assistant.system.ClipboardHelper
-import com.cailin.assistant.system.FileSearchHelper
-import com.cailin.assistant.system.ReminderStore
-import com.cailin.assistant.web.WebIntelligenceClient
-import kotlinx.coroutines.runBlocking
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -65,53 +42,11 @@ class DirectTools(
     private val securityStore: SecurityStore,
     private val memoryStore: MemoryStore,
     private val personalizationStore: PersonalizationStore,
-    private val chatHistoryStore: ChatHistoryStore,
-    private val reminderStore: ReminderStore,
-    private val workflowStore: WorkflowAndSchedulerStore,
-    private val agentEngineProvider: () -> AutonomousAgentEngine,
-    private val webClient: WebIntelligenceClient,
     private val unlockHelper: DeviceUnlockHelper,
-    private val recentPcmProvider: () -> ByteArray,
-    private val callStateManager: CallStateManager,
-    private val callNotesStore: CallNotesStore,
-    private val messageDraftStore: MessageDraftStore,
-    private val aiCallScreeningStore: AiCallScreeningStore? = null,
-    private val aiCallScreeningClient: AiCallScreeningClient? = null,
-    private val llmProviderStore: LlmProviderStore? = null
+    private val recentPcmProvider: () -> ByteArray
 ) {
     private val confirmedNumbers = ConcurrentHashMap.newKeySet<String>()
     private val confirmedSmsTargets = ConcurrentHashMap.newKeySet<String>()
-
-    private data class CachedLauncherApp(
-        val label: String,
-        val packageName: String
-    )
-
-    @Volatile
-    private var cachedApps: List<CachedLauncherApp> = emptyList()
-
-    @Volatile
-    private var cachedAppsAtMs: Long = 0L
-
-    private fun getLauncherApps(): List<CachedLauncherApp> {
-        val now = System.currentTimeMillis()
-        val existing = cachedApps
-        if (existing.isNotEmpty() && now - cachedAppsAtMs < 30_000L) {
-            return existing
-        }
-        val pm = context.packageManager
-        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val loaded = pm.queryIntentActivities(launchIntent, 0)
-            .mapNotNull { info ->
-                val pkg = info.activityInfo.packageName
-                val label = info.loadLabel(pm).toString().trim()
-                if (label.isEmpty()) null else CachedLauncherApp(label, pkg)
-            }
-            .distinctBy { "${it.packageName}:${it.label.lowercase()}" }
-        cachedApps = loaded
-        cachedAppsAtMs = now
-        return loaded
-    }
 
     fun openApp(appName: String): JsonObject {
         val clean = appName.trim()
@@ -120,37 +55,50 @@ class DirectTools(
             return err("blocked_app", "Tell the user to open banking/payment/auth apps themselves.")
         }
 
-        val candidates = getLauncherApps()
-        val match = candidates.firstOrNull { it.label.equals(clean, ignoreCase = true) }
-            ?: candidates.firstOrNull { it.label.contains(clean, ignoreCase = true) }
-            ?: return err("app_not_found", "Could not find an installed app matching '$clean'.")
+        val pm = context.packageManager
+        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val candidates = pm.queryIntentActivities(launchIntent, 0)
+        val match = candidates.firstOrNull { info ->
+            val label = info.loadLabel(pm).toString()
+            label.equals(clean, ignoreCase = true)
+        } ?: candidates.firstOrNull { info ->
+            val label = info.loadLabel(pm).toString()
+            label.contains(clean, ignoreCase = true)
+        } ?: return err("app_not_found", "Could not find an installed app matching '$clean'.")
 
-        val pkg = match.packageName
+        val pkg = match.activityInfo.packageName
         if (BlockedApps.isBlockedPackage(pkg)) {
             return err("blocked_app", "Tell the user to open banking/payment/auth apps themselves.")
         }
 
-        val intent = context.packageManager.getLaunchIntentForPackage(pkg)?.apply {
+        val intent = pm.getLaunchIntentForPackage(pkg)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         } ?: return err("app_not_found", "No launch activity for '$clean'.")
 
         return runCatching {
             context.startActivity(intent)
-            ok("opened ${match.label}")
+            ok("opened ${match.loadLabel(pm)}")
         }.getOrElse { err("open_failed", "Could not launch '$clean'.") }
     }
 
     fun listApps(query: String): JsonObject {
+        val pm = context.packageManager
+        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val filter = query.trim().lowercase()
-        val names = getLauncherApps()
-            .asSequence()
-            .filter { !BlockedApps.isBlockedPackage(it.packageName) && !BlockedApps.isBlockedAppName(it.label) }
-            .map { it.label }
+        val names = pm.queryIntentActivities(launchIntent, 0)
+            .mapNotNull { info ->
+                val pkg = info.activityInfo.packageName
+                val label = info.loadLabel(pm).toString().trim()
+                if (label.isEmpty() || BlockedApps.isBlockedPackage(pkg) || BlockedApps.isBlockedAppName(label)) {
+                    null
+                } else {
+                    label
+                }
+            }
             .distinct()
             .filter { filter.isEmpty() || it.lowercase().contains(filter) }
             .sorted()
             .take(40)
-            .toList()
 
         return JsonObject().apply {
             addProperty("ok", true)
@@ -381,138 +329,16 @@ class DirectTools(
     }
 
     fun unlockDevice(): JsonObject {
-        val outcome = unlockHelper.attemptUnlock(recentPcmProvider(), allowPromptFallback = true)
+        val outcome = unlockHelper.attemptUnlock(recentPcmProvider())
         return JsonObject().apply {
             addProperty("ok", outcome.ok)
             addProperty("unlocked", outcome.unlocked)
             addProperty("voice_matched", outcome.voiceMatched)
             addProperty("score", outcome.score)
             addProperty("awaiting_secure_lock", outcome.awaitingSecureLock)
-            addProperty("screen_awake", outcome.screenAwake)
             if (outcome.error.isNotEmpty()) addProperty("error", outcome.error)
             addProperty("message", outcome.message)
         }
-    }
-
-    fun wakeScreen(mode: String): JsonObject {
-        val clean = mode.trim().lowercase()
-        val assist = clean == "wake_and_assist" || clean == "assist"
-        val res = unlockHelper.wakeScreen(openLockscreenAssist = assist)
-        return JsonObject().apply {
-            addProperty("ok", res.ok)
-            addProperty("screen_awake", res.screenAwake)
-            addProperty("screen_locked", res.isLocked)
-            addProperty("message", res.message)
-        }
-    }
-
-    fun takeScreenshot(): JsonObject {
-        val service = CailinAccessibilityService.instance
-            ?: return err("accessibility_off", "Turn on Cailin Accessibility in settings to take a screenshot.")
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            return err("unsupported", "Screenshot global action requires Android 9+.")
-        }
-        val ok = runCatching {
-            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
-        }.getOrDefault(false)
-        return if (ok) ok("screenshot captured") else err("screenshot_failed", "Could not take screenshot.")
-    }
-
-    fun openCamera(mode: String): JsonObject {
-        val clean = mode.trim().lowercase()
-        val action = if (clean == "video") {
-            MediaStore.INTENT_ACTION_VIDEO_CAMERA
-        } else {
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
-        }
-        val intent = Intent(action).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (clean == "selfie") {
-                putExtra("android.intent.extras.CAMERA_FACING", 1)
-                putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
-                putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
-            }
-        }
-        return runCatching {
-            context.startActivity(intent)
-            ok("opened $clean camera")
-        }.getOrElse {
-            err("camera_failed", "Could not launch camera.")
-        }
-    }
-
-    fun setAiCallScreening(enabled: Boolean, customInstructions: String): JsonObject {
-        val store = aiCallScreeningStore ?: return err("unavailable", "Call screening store unavailable.")
-        store.updateSettings { cur ->
-            cur.copy(
-                enabled = enabled,
-                customInstructions = if (customInstructions.isNotBlank()) customInstructions else cur.customInstructions
-            )
-        }
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("enabled", enabled)
-            addProperty("message", if (enabled) "AI call screening turned on for unknown numbers" else "AI call screening turned off")
-        }
-    }
-
-    fun getScreenedCalls(
-        limit: Int,
-        query: String = "",
-        onlyUnread: Boolean = false
-    ): JsonObject {
-        val store = aiCallScreeningStore ?: return err("unavailable", "Call screening store unavailable.")
-        val q = query.trim().lowercase()
-        val timeFmt = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
-        val all = store.records.value
-        val filtered = all.filter { rec ->
-            if (onlyUnread && !rec.unread) return@filter false
-            if (q.isBlank()) return@filter true
-            rec.callerName.lowercase().contains(q) ||
-                rec.callerNumber.lowercase().contains(q) ||
-                rec.tag.label.lowercase().contains(q) ||
-                rec.reasonSummary.lowercase().contains(q) ||
-                rec.transcript.any { it.text.lowercase().contains(q) }
-        }.take(limit.coerceIn(1, 20))
-
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("total_stored", all.size)
-            addProperty("unread_count", all.count { it.unread })
-            addProperty("count", filtered.size)
-            add("calls", JsonArray().apply {
-                filtered.forEach { rec ->
-                    val whenText = timeFmt.format(Date(rec.startedAtMs))
-                    val snippet = rec.transcript
-                        .filter { it.speaker == "caller" }
-                        .take(3)
-                        .joinToString(" | ") { it.text }
-                        .take(180)
-                    add(
-                        "${rec.bestTitle()} (${rec.callerNumber.ifBlank { "no number" }}) " +
-                            "at $whenText [${rec.tag.label}, ${rec.durationSec}s]: " +
-                            "${rec.reasonSummary.ifBlank { "No summary" }}" +
-                            if (snippet.isNotBlank()) " | Caller said: $snippet" else ""
-                    )
-                }
-            })
-        }
-    }
-
-    fun sendCallQuickReply(text: String): JsonObject {
-        val client = aiCallScreeningClient ?: return err("unavailable", "Screening client unavailable.")
-        val live = client.liveState.value
-        if (!live.isLive) return err("no_active_screening", "No active AI call screening session right now.")
-        client.sendQuickReply(text)
-        return ok("sent quick reply: $text")
-    }
-
-    fun takeoverScreenedCall(): JsonObject {
-        val client = aiCallScreeningClient ?: return err("unavailable", "Screening client unavailable.")
-        val live = client.liveState.value
-        if (!live.isLive) return err("no_active_screening", "No active AI call screening session right now.")
-        client.requestTakeover()
-        return ok("requested call takeover to your phone")
     }
 
     fun mediaControl(action: String): JsonObject {
@@ -629,12 +455,13 @@ class DirectTools(
         }
         confirmedNumbers.add(normalizedKey)
 
-        val callResult = callStateManager.placeOutgoingCall(resolved.second, resolved.first)
-        return if (callResult.ok) {
-            ok(callResult.message)
-        } else {
-            err(callResult.errorCode.ifBlank { "call_failed" }, callResult.message)
+        val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(resolved.second)}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        return runCatching {
+            context.startActivity(callIntent)
+            ok("calling ${resolved.first}")
+        }.getOrElse { err("call_failed", "Could not start the call.") }
     }
 
     fun sendSms(recipient: String, message: String, userConfirmed: Boolean): JsonObject {
@@ -685,28 +512,6 @@ class DirectTools(
         return JsonObject().apply {
             addProperty("ok", true)
             addProperty("voice", canonical)
-        }
-    }
-
-    fun setGeminiModel(target: String, model: String): JsonObject {
-        val store = llmProviderStore ?: return err("unavailable", "Model store unavailable.")
-        val cleanModel = model.trim()
-        if (cleanModel.isEmpty()) return err("invalid_model", "Provide a Gemini model ID.")
-        val cur = store.current()
-        return when (target.trim().lowercase()) {
-            "live", "voice" -> {
-                store.setGeminiLiveModel(cleanModel)
-                val resolved = store.current().effectiveGeminiLiveModel()
-                ok("Gemini Live model updated to $resolved (applies on next voice session)")
-            }
-            "reasoning", "pro" -> {
-                store.setGeminiModels(cur.geminiFastModel, cleanModel)
-                ok("Gemini reasoning model updated to ${store.current().geminiReasoningModel}")
-            }
-            else -> {
-                store.setGeminiModels(cleanModel, cur.geminiReasoningModel)
-                ok("Gemini fast model updated to ${store.current().geminiFastModel}")
-            }
         }
     }
 
@@ -766,300 +571,10 @@ class DirectTools(
         }
     }
 
-    fun searchMemories(query: String): JsonObject {
-        val matches = chatHistoryStore.semanticSearch(query, 5)
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("count", matches.size)
-            add("matches", JsonArray().apply {
-                matches.forEach { (text, _) -> add(text) }
-            })
-        }
-    }
-
-    fun webSearchLive(query: String): JsonObject = runBlocking {
-        val summary = webClient.searchAndSummarize(query)
-        JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("summary", summary)
-        }
-    }
-
-    fun analyzeWebpage(url: String, question: String): JsonObject = runBlocking {
-        val summary = webClient.analyzeWebsite(url, question.ifBlank { "Summarize key points" })
-        JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("summary", summary)
-        }
-    }
-
-    fun getWeather(city: String): JsonObject = runBlocking {
-        val report = webClient.fetchWeather(city)
-        JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("location", report.locationLabel)
-            addProperty("summary", report.summary)
-            addProperty("source", report.sourceUrl)
-        }
-    }
-
-    fun getNews(topic: String): JsonObject = runBlocking {
-        val items = webClient.fetchNews(topic.ifBlank { "world" }, 5)
-        JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("count", items.size)
-            add("headlines", JsonArray().apply {
-                items.forEach { add("${it.title} (${it.link})") }
-            })
-        }
-    }
-
-    fun createReminder(title: String, delayMinutes: Long): JsonObject {
-        val item = reminderStore.addReminder(title, delayMinutes)
-            ?: return err("invalid_reminder", "Provide reminder title and positive minutes.")
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("id", item.id)
-            addProperty("message", "reminder set for $delayMinutes minute(s)")
-        }
-    }
-
-    fun listReminders(): JsonObject {
-        val items = reminderStore.reminders.value
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("count", items.size)
-            add("reminders", JsonArray().apply {
-                items.forEach {
-                    add("${it.id}: ${it.title} [${if (it.completed) "done" else "pending"}]")
-                }
-            })
-        }
-    }
-
-    fun completeReminder(id: String): JsonObject {
-        reminderStore.markCompleted(id)
-        return ok("reminder updated")
-    }
-
-    fun getNotifications(): JsonObject {
-        if (!CailinNotificationListener.isEnabled(context)) {
-            return err(
-                "notification_access_off",
-                "Notification access is off. User can enable it in Settings -> Security & Privacy -> Permission Management."
-            )
-        }
-        val items = CailinNotificationListener.getRecent(8)
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("count", items.size)
-            add("notifications", JsonArray().apply {
-                items.forEach { add("${it.appLabel}: ${it.title} - ${it.text}") }
-            })
-        }
-    }
-
-    fun readClipboard(): JsonObject {
-        val text = ClipboardHelper.readText(context)
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("text", text.ifEmpty { "(clipboard empty)" })
-        }
-    }
-
-    fun searchFiles(query: String): JsonObject {
-        val files = FileSearchHelper.searchFiles(context, query, 10)
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("count", files.size)
-            add("files", JsonArray().apply {
-                files.forEach { add("${it.name} (${it.path})") }
-            })
-        }
-    }
-
-    fun runWorkflow(name: String): JsonObject {
-        val needle = name.trim().lowercase()
-        val wf = workflowStore.workflows.value.firstOrNull {
-            it.enabled && (it.name.equals(needle, true) || it.trigger.lowercase().contains(needle) || it.name.lowercase().contains(needle))
-        } ?: return err("workflow_not_found", "No matching workflow found for '$name'.")
-        agentEngineProvider().runWorkflow(wf)
-        return ok("started workflow ${wf.name}")
-    }
-
-    fun getCallState(): JsonObject {
-        val snap = callStateManager.callSnapshot.value
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("phase", snap.phase.label)
-            addProperty("caller_name", snap.displayName)
-            addProperty("caller_number", snap.phoneNumber)
-            addProperty("duration_seconds", snap.durationSec)
-            addProperty("duration_formatted", snap.formattedDuration())
-            addProperty("is_muted", snap.isMuted)
-            addProperty("audio_route", snap.audioRoute.label)
-            addProperty("supports_hold", snap.supportsHold)
-            addProperty("is_default_dialer", callStateManager.isDefaultDialer.value)
-            addProperty("control_mode", callStateManager.getControlMode().label)
-        }
-    }
-
-    fun answerCall(): JsonObject {
-        val res = callStateManager.answerIncomingCall()
-        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "answer_failed" }, res.message)
-    }
-
-    fun rejectCall(userConfirmed: Boolean): JsonObject {
-        if (securityStore.current().confirmCalls && !userConfirmed) {
-            return err("needs_confirmation", "Confirm rejecting the incoming call before passing user_confirmed=true.")
-        }
-        val res = callStateManager.rejectIncomingCall()
-        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "reject_failed" }, res.message)
-    }
-
-    fun endCall(userConfirmed: Boolean): JsonObject {
-        if (securityStore.current().confirmCalls && !userConfirmed) {
-            return err("needs_confirmation", "Confirm ending the active call before passing user_confirmed=true.")
-        }
-        val res = callStateManager.endActiveCall()
-        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "end_failed" }, res.message)
-    }
-
-    fun setCallSpeaker(on: Boolean): JsonObject {
-        val res = callStateManager.setSpeakerphone(on)
-        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "speaker_failed" }, res.message)
-    }
-
-    fun setCallMute(muted: Boolean): JsonObject {
-        val res = callStateManager.setMicrophoneMuted(muted)
-        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "mute_failed" }, res.message)
-    }
-
-    fun holdCall(): JsonObject {
-        val res = callStateManager.holdCall()
-        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "hold_failed" }, res.message)
-    }
-
-    fun resumeCall(): JsonObject {
-        val res = callStateManager.resumeCall()
-        return if (res.ok) ok(res.message) else err(res.errorCode.ifBlank { "resume_failed" }, res.message)
-    }
-
-    fun searchContacts(query: String): JsonObject {
-        if (!ContactsHelper.hasContactsPermission(context)) {
-            val granted = PermissionProxyActivity.requestBlocking(context, arrayOf(Manifest.permission.READ_CONTACTS))
-            if (!granted) {
-                return err("permission_denied", "Contacts permission is needed to search contacts.")
-            }
-        }
-        val matches = ContactsHelper.searchContacts(context, query, 10)
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("count", matches.size)
-            add("contacts", JsonArray().apply {
-                matches.forEach { c ->
-                    add("${c.displayName} (${c.phoneTypeLabel}): ${c.phoneNumber}")
-                }
-            })
-        }
-    }
-
-    fun openContacts(): JsonObject {
-        return if (ContactsHelper.openContactsApp(context)) {
-            ok("opened contacts")
-        } else {
-            err("contacts_failed", "Could not open contacts app.")
-        }
-    }
-
-    fun createNote(content: String, title: String): JsonObject {
-        val caller = callStateManager.callSnapshot.value.let {
-            if (it.phase.isOngoingOrRinging()) it.bestCallerTitle() else ""
-        }
-        val note = callNotesStore.addNote(content = content, title = title, callerContext = caller)
-            ?: return err("invalid_note", "Provide non-empty note content.")
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("id", note.id)
-            addProperty("message", "note saved: ${note.title}")
-        }
-    }
-
-    fun listNotes(): JsonObject {
-        val items = callNotesStore.notes.value.take(10)
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("count", items.size)
-            add("notes", JsonArray().apply {
-                items.forEach { n ->
-                    val ctx = if (n.callerContext.isNotBlank()) " [call: ${n.callerContext}]" else ""
-                    add("${n.title}: ${n.content}$ctx")
-                }
-            })
-        }
-    }
-
-    fun checkCalendar(hoursAhead: Int): JsonObject {
-        if (!CalendarHelper.hasCalendarPermission(context)) {
-            val granted = PermissionProxyActivity.requestBlocking(context, arrayOf(Manifest.permission.READ_CALENDAR))
-            if (!granted) {
-                return err("permission_denied", "Calendar permission is needed to check upcoming events.")
-            }
-        }
-        val events = CalendarHelper.getUpcomingEvents(context, hoursAhead, 8)
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("count", events.size)
-            add("events", JsonArray().apply {
-                events.forEach { ev ->
-                    val loc = if (ev.location.isNotBlank()) " @ ${ev.location}" else ""
-                    add("${ev.formattedWindow()} - ${ev.title}$loc")
-                }
-            })
-        }
-    }
-
-    fun calculate(expression: String): JsonObject {
-        val res = CalculatorEngine.evaluate(expression)
-        return if (res.ok) {
-            JsonObject().apply {
-                addProperty("ok", true)
-                addProperty("result", res.formatted)
-                addProperty("message", "Result: ${res.formatted}")
-            }
-        } else {
-            err("calc_error", res.error)
-        }
-    }
-
-    fun prepareMessageDraft(recipient: String, message: String): JsonObject {
-        val resolved = if (ContactsHelper.hasContactsPermission(context)) {
-            resolvePhoneNumber(recipient)
-        } else {
-            null
-        }
-        val draft = messageDraftStore.createDraft(
-            recipientName = resolved?.first ?: recipient,
-            recipientNumber = resolved?.second ?: "",
-            body = message
-        ) ?: return err("invalid_draft", "Provide recipient and safe message text.")
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("id", draft.id)
-            addProperty("message", "draft saved for ${draft.recipientName} (not sent)")
-        }
-    }
-
     private fun resolvePhoneNumber(query: String): Pair<String, String>? {
         val digitsOnly = query.filter { it.isDigit() || it == '+' }
         if (digitsOnly.count { it.isDigit() } >= 7 && query.none { it.isLetter() }) {
             return query to digitsOnly
-        }
-        val ranked = ContactsHelper.searchContacts(context, query, 5)
-        if (ranked.isNotEmpty()) {
-            val exact = ranked.firstOrNull { it.displayName.equals(query.trim(), ignoreCase = true) }
-            val chosen = exact ?: ranked.first()
-            return chosen.displayName to chosen.phoneNumber
         }
         return runCatching {
             val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI

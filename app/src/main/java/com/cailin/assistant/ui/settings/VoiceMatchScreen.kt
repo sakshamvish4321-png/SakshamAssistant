@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,8 +40,6 @@ import kotlin.math.roundToInt
 fun VoiceMatchScreen(
     hasVoicePrint: Boolean,
     voiceMatchEnabled: Boolean,
-    wakeGuardEnabled: Boolean = false,
-    threshold: Float = 0.68f,
     hasMicPermission: () -> Boolean,
     onRequestMicPermission: () -> Unit,
     onPauseWakeWord: () -> Unit,
@@ -52,8 +48,6 @@ fun VoiceMatchScreen(
     onEnrollSamples: (List<ByteArray>) -> Boolean,
     onTestMatch: (ByteArray) -> VoiceMatchResult,
     onToggleEnabled: (Boolean) -> Unit,
-    onToggleWakeGuard: (Boolean) -> Unit = {},
-    onChangeThreshold: (Float) -> Unit = {},
     onClearVoicePrint: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -147,47 +141,6 @@ fun VoiceMatchScreen(
                 .background(palette.divider)
         )
 
-        // Gemini-style speaker-only wake guard row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = !busy && hasVoicePrint) {
-                    onToggleWakeGuard(!wakeGuardEnabled)
-                }
-                .padding(vertical = 22.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    text = "speaker-only wake word",
-                    style = CailinTextStyles.rowTitle,
-                    color = if (hasVoicePrint) palette.foreground else palette.secondary
-                )
-                Text(
-                    text = "only respond to your voice (like gemini voice match)",
-                    style = CailinTextStyles.statusMono,
-                    color = palette.secondary
-                )
-            }
-            Text(
-                text = when {
-                    !hasVoicePrint -> "enroll first"
-                    wakeGuardEnabled -> "on"
-                    else -> "off"
-                },
-                style = CailinTextStyles.statusMono,
-                color = if (wakeGuardEnabled && hasVoicePrint) palette.accent else palette.secondary
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(hairline)
-                .background(palette.divider)
-        )
-
         // Enroll row
         Row(
             modifier = Modifier
@@ -202,15 +155,10 @@ fun VoiceMatchScreen(
                     scope.launch {
                         try {
                             withContext(Dispatchers.IO) { onPauseWakeWord() }
-                            val prompts = listOf(
-                                "say 'hey cailin'",
-                                "say 'ok cailin'",
-                                "say 'hey cailin, what is the weather?'"
-                            )
                             val collected = mutableListOf<ByteArray>()
                             var step = 1
-                            while (step <= prompts.size) {
-                                statusMessage = "${prompts[step - 1]} (sample $step of ${prompts.size})..."
+                            while (step <= 3) {
+                                statusMessage = "say 'hey cailin' (sample $step of 3)..."
                                 val pcm = withContext(Dispatchers.IO) {
                                     VoiceMatcher.captureSampleBlocking(2_400L) { lvl ->
                                         liveLevel = lvl
@@ -219,8 +167,8 @@ fun VoiceMatchScreen(
                                 val valid = pcm != null && withContext(Dispatchers.IO) {
                                     onValidateSample(pcm)
                                 }
-                                if (valid) {
-                                    collected.add(pcm!!)
+                                if (valid && pcm != null) {
+                                    collected.add(pcm)
                                     statusMessage = "sample $step captured"
                                     step++
                                     delay(500)
@@ -325,44 +273,6 @@ fun VoiceMatchScreen(
                 .height(hairline)
                 .background(palette.divider)
         )
-
-        if (hasVoicePrint) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 14.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "match threshold",
-                    style = CailinTextStyles.statusMono,
-                    color = palette.secondary
-                )
-                Slider(
-                    value = threshold,
-                    onValueChange = onChangeThreshold,
-                    valueRange = 0.55f..0.88f,
-                    modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.accent,
-                        activeTrackColor = palette.accent,
-                        inactiveTrackColor = palette.divider
-                    )
-                )
-                Text(
-                    text = "${(threshold * 100).roundToInt()}%",
-                    style = CailinTextStyles.statusMono,
-                    color = palette.foreground
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(hairline)
-                    .background(palette.divider)
-            )
-        }
 
         if (hasVoicePrint) {
             Row(

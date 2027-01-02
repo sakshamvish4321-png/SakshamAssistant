@@ -1,14 +1,15 @@
 package com.cailin.assistant.live
 
 import com.cailin.assistant.data.CailinConstants
-import com.cailin.assistant.engine.CailinHttpClients
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import java.util.concurrent.TimeUnit
 
 /**
  * WebSocket transport for Gemini Live BidiGenerateContent.
@@ -76,35 +77,24 @@ class GeminiLiveClient(
     }
 
     companion object {
-        private val sharedClient
-            get() = CailinHttpClients.liveWebSocket
+        private val sharedClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build()
 
-        suspend fun testConnection(
-            apiKey: String,
-            modelId: String = CailinConstants.DEFAULT_GEMINI_LIVE_MODEL
-        ): Boolean = testConnectionDetailed(apiKey, modelId).first
-
-        suspend fun testConnectionDetailed(
-            apiKey: String,
-            modelId: String = CailinConstants.DEFAULT_GEMINI_LIVE_MODEL
-        ): Pair<Boolean, String> {
-            if (apiKey.isBlank()) return false to "API key is empty"
-            val normalizedModel = CailinConstants.normalizeGeminiLiveModel(modelId)
-            val result = CompletableDeferred<Pair<Boolean, String>>()
-            val startedMs = System.currentTimeMillis()
+        /**
+         * Opens a real Gemini Live WebSocket, awaits setupComplete (9s timeout),
+         * closes immediately, and returns true only if setup succeeded.
+         */
+        suspend fun testConnection(apiKey: String): Boolean {
+            if (apiKey.isBlank()) return false
+            val result = CompletableDeferred<Boolean>()
             val client = GeminiLiveClient { event ->
                 when (event) {
-                    is LiveEvent.SetupComplete -> {
-                        val ms = System.currentTimeMillis() - startedMs
-                        result.complete(true to "OK · $normalizedModel (${ms}ms)")
-                    }
-                    is LiveEvent.Closed -> if (!result.isCompleted) {
-                        val reason = event.reason.ifBlank { "code ${event.code}" }
-                        result.complete(false to "Closed (${event.code}): $reason")
-                    }
-                    is LiveEvent.Failure -> if (!result.isCompleted) {
-                        result.complete(false to event.message)
-                    }
+                    is LiveEvent.SetupComplete -> result.complete(true)
+                    is LiveEvent.Closed -> if (!result.isCompleted) result.complete(false)
+                    is LiveEvent.Failure -> if (!result.isCompleted) result.complete(false)
                     else -> Unit
                 }
             }
@@ -112,13 +102,12 @@ class GeminiLiveClient(
                 val setup = LiveProtocol.buildSetupPayload(
                     voiceName = CailinConstants.DEFAULT_VOICE,
                     systemInstruction = "Connection check.",
-                    includeTools = false,
-                    modelId = normalizedModel
+                    includeTools = false
                 )
                 client.connect(apiKey.trim(), setup)
                 withTimeoutOrNull(CailinConstants.KEY_TEST_TIMEOUT_MS) {
                     result.await()
-                } ?: (false to "Timed out connecting to $normalizedModel")
+                } ?: false
             } finally {
                 client.close()
             }

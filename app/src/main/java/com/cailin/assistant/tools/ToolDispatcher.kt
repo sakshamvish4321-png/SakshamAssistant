@@ -2,22 +2,11 @@ package com.cailin.assistant.tools
 
 import android.content.Context
 import com.google.gson.JsonObject
-import com.cailin.assistant.agent.AutonomousAgentEngine
-import com.cailin.assistant.agent.WorkflowAndSchedulerStore
-import com.cailin.assistant.assistant.CallNotesStore
-import com.cailin.assistant.assistant.MessageDraftStore
-import com.cailin.assistant.call.CallStateManager
-import com.cailin.assistant.callscreening.AiCallScreeningClient
-import com.cailin.assistant.callscreening.AiCallScreeningStore
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.data.CailinPreferences
-import com.cailin.assistant.data.ChatHistoryStore
-import com.cailin.assistant.data.LlmProviderStore
 import com.cailin.assistant.data.MemoryStore
 import com.cailin.assistant.data.PersonalizationStore
 import com.cailin.assistant.data.SecurityStore
-import com.cailin.assistant.system.ReminderStore
-import com.cailin.assistant.web.WebIntelligenceClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -43,19 +32,8 @@ class ToolDispatcher(
     private val securityStore: SecurityStore,
     memoryStore: MemoryStore,
     personalizationStore: PersonalizationStore,
-    chatHistoryStore: ChatHistoryStore,
-    reminderStore: ReminderStore,
-    workflowStore: WorkflowAndSchedulerStore,
-    agentEngineProvider: () -> AutonomousAgentEngine,
-    webClient: WebIntelligenceClient,
     unlockHelper: DeviceUnlockHelper,
-    recentPcmProvider: () -> ByteArray,
-    callStateManager: CallStateManager,
-    callNotesStore: CallNotesStore,
-    messageDraftStore: MessageDraftStore,
-    aiCallScreeningStore: AiCallScreeningStore? = null,
-    aiCallScreeningClient: AiCallScreeningClient? = null,
-    llmProviderStore: LlmProviderStore? = null
+    recentPcmProvider: () -> ByteArray
 ) {
     private val inspector = ScreenInspector(context.applicationContext)
     private val screenActions = ScreenActions(context.applicationContext, inspector, securityStore)
@@ -65,19 +43,8 @@ class ToolDispatcher(
         securityStore = securityStore,
         memoryStore = memoryStore,
         personalizationStore = personalizationStore,
-        chatHistoryStore = chatHistoryStore,
-        reminderStore = reminderStore,
-        workflowStore = workflowStore,
-        agentEngineProvider = agentEngineProvider,
-        webClient = webClient,
         unlockHelper = unlockHelper,
-        recentPcmProvider = recentPcmProvider,
-        callStateManager = callStateManager,
-        callNotesStore = callNotesStore,
-        messageDraftStore = messageDraftStore,
-        aiCallScreeningStore = aiCallScreeningStore,
-        aiCallScreeningClient = aiCallScreeningClient,
-        llmProviderStore = llmProviderStore
+        recentPcmProvider = recentPcmProvider
     )
 
     private val cancelled = AtomicBoolean(false)
@@ -137,16 +104,11 @@ class ToolDispatcher(
             return error("stuck", "Same action repeated 3 times. Try something different or stop.")
         }
 
-        val timeoutMs = if (name in setOf("web_search", "analyze_webpage", "get_weather", "get_news")) {
-            15_000L
-        } else {
-            CailinConstants.TOOL_TIMEOUT_MS
-        }
-        val result = withTimeoutOrNull(timeoutMs) {
+        val result = withTimeoutOrNull(CailinConstants.TOOL_TIMEOUT_MS) {
             withContext(Dispatchers.IO) {
                 execute(name, args, onVoiceSwitchRequested)
             }
-        } ?: error("timeout", "Tool timed out.")
+        } ?: error("timeout", "Tool timed out after 5 seconds.")
 
         val ok = result.get("ok")?.asBoolean == true
         record(name, ok)
@@ -159,7 +121,6 @@ class ToolDispatcher(
         onVoiceSwitchRequested: (String) -> Unit
     ): JsonObject = when (name) {
         "inspect_screen" -> screenActions.inspectScreen()
-        "read_screen" -> screenActions.readScreen(args.str("mode", "summary"))
         "tap" -> screenActions.tap(
             number = args.int("number", -1),
             label = args.str("label"),
@@ -171,8 +132,7 @@ class ToolDispatcher(
             label = args.str("label"),
             text = args.str("text"),
             submit = args.bool("submit", false),
-            clearFirst = args.bool("clear_first", false),
-            userConfirmed = args.bool("user_confirmed", false)
+            clearFirst = args.bool("clear_first", false)
         )
         "scroll" -> screenActions.scroll(
             direction = args.str("direction", "down"),
@@ -206,20 +166,6 @@ class ToolDispatcher(
             userConfirmed = args.bool("user_confirmed", false)
         )
         "unlock_device" -> directTools.unlockDevice()
-        "wake_screen" -> directTools.wakeScreen(args.str("mode", "show_lockscreen"))
-        "take_screenshot" -> directTools.takeScreenshot()
-        "open_camera" -> directTools.openCamera(args.str("mode", "photo"))
-        "set_ai_call_screening" -> directTools.setAiCallScreening(
-            enabled = args.bool("enabled", true),
-            customInstructions = args.str("custom_instructions")
-        )
-        "get_screened_calls" -> directTools.getScreenedCalls(
-            limit = args.int("limit", 8),
-            query = args.str("query"),
-            onlyUnread = args.bool("only_unread", false)
-        )
-        "send_call_quick_reply" -> directTools.sendCallQuickReply(args.str("text"))
-        "takeover_screened_call" -> directTools.takeoverScreenedCall()
         "media_control" -> directTools.mediaControl(args.str("action"))
         "set_volume" -> directTools.setVolume(
             percent = if (args.has("percent") && !args.get("percent").isJsonNull) args.int("percent", 50) else null,
@@ -245,41 +191,10 @@ class ToolDispatcher(
             userConfirmed = args.bool("user_confirmed", false)
         )
         "set_voice" -> directTools.setVoice(args.str("name"), onVoiceSwitchRequested)
-        "set_gemini_model" -> directTools.setGeminiModel(args.str("target", "fast"), args.str("model"))
         "save_memory" -> directTools.saveMemory(args.str("fact"), args.str("category", "general"))
         "forget_memory" -> directTools.forgetMemory(args.str("query"))
         "set_private_mode" -> directTools.setPrivateMode(args.bool("enabled", true))
         "run_custom_command" -> directTools.runCustomCommand(args.str("trigger"))
-        "search_memories" -> directTools.searchMemories(args.str("query"))
-        "web_search" -> directTools.webSearchLive(args.str("query"))
-        "analyze_webpage" -> directTools.analyzeWebpage(args.str("url"), args.str("question"))
-        "get_weather" -> directTools.getWeather(args.str("city"))
-        "get_news" -> directTools.getNews(args.str("topic"))
-        "create_reminder" -> directTools.createReminder(
-            title = args.str("title"),
-            delayMinutes = args.int("delay_minutes", 5).toLong()
-        )
-        "list_reminders" -> directTools.listReminders()
-        "complete_reminder" -> directTools.completeReminder(args.str("id"))
-        "get_notifications" -> directTools.getNotifications()
-        "read_clipboard" -> directTools.readClipboard()
-        "search_files" -> directTools.searchFiles(args.str("query"))
-        "run_workflow" -> directTools.runWorkflow(args.str("name"))
-        "get_call_state" -> directTools.getCallState()
-        "answer_call" -> directTools.answerCall()
-        "reject_call" -> directTools.rejectCall(args.bool("user_confirmed", false))
-        "end_call" -> directTools.endCall(args.bool("user_confirmed", false))
-        "set_call_speaker" -> directTools.setCallSpeaker(args.bool("on", false))
-        "set_call_mute" -> directTools.setCallMute(args.bool("muted", false))
-        "hold_call" -> directTools.holdCall()
-        "resume_call" -> directTools.resumeCall()
-        "search_contacts" -> directTools.searchContacts(args.str("query"))
-        "open_contacts" -> directTools.openContacts()
-        "create_note" -> directTools.createNote(args.str("content"), args.str("title"))
-        "list_notes" -> directTools.listNotes()
-        "check_calendar" -> directTools.checkCalendar(args.int("hours_ahead", 48))
-        "calculate" -> directTools.calculate(args.str("expression"))
-        "prepare_message_draft" -> directTools.prepareMessageDraft(args.str("recipient"), args.str("message"))
         "task_done" -> {
             stepCount.set(0)
             JsonObject().apply {

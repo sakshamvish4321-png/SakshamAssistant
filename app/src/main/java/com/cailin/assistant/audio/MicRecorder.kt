@@ -5,12 +5,10 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import com.cailin.assistant.data.CailinConstants
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -23,13 +21,10 @@ class MicRecorder(
     private val onError: (String) -> Unit
 ) {
     private val running = AtomicBoolean(false)
-    private val released = AtomicBoolean(false)
     private var worker: Thread? = null
     private var audioRecord: AudioRecord? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
-    private var agc: AutomaticGainControl? = null
-    private var lastReportedLevel = -1f
 
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
@@ -47,7 +42,6 @@ class MicRecorder(
             return false
         }
 
-        released.set(false)
         audioRecord = record
         enableEffects(record.audioSessionId)
         running.set(true)
@@ -56,31 +50,22 @@ class MicRecorder(
         worker = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val buffer = ByteArray(CailinConstants.MIC_CHUNK_BYTES)
-            try {
-                while (running.get()) {
-                    val read = record.read(buffer, 0, buffer.size)
-                    if (read <= 0) {
-                        if (read < 0 && running.get()) {
-                            onError("mic read error $read")
-                            break
-                        }
-                        continue
+            while (running.get()) {
+                val read = record.read(buffer, 0, buffer.size)
+                if (read <= 0) {
+                    if (read < 0 && running.get()) {
+                        onError("mic read error $read")
+                        break
                     }
-                    val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
-                    val level = computeRmsLevel(chunk, read)
-                    if (level == 0f && lastReportedLevel != 0f || abs(level - lastReportedLevel) >= 0.015f) {
-                        lastReportedLevel = level
-                        onAudioLevel(level)
-                    }
-
-                    // Mute sending briefly at session start so the chime does not echo.
-                    if (System.currentTimeMillis() - startMs >= CailinConstants.MIC_MUTE_STARTUP_MS) {
-                        onChunk(chunk)
-                    }
+                    continue
                 }
-            } finally {
-                if (!running.get()) {
-                    releaseAudioOnce(record)
+                val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                val level = computeRmsLevel(chunk, read)
+                onAudioLevel(level)
+
+                // Mute sending briefly at session start so the chime does not echo.
+                if (System.currentTimeMillis() - startMs >= CailinConstants.MIC_MUTE_STARTUP_MS) {
+                    onChunk(chunk)
                 }
             }
         }, "CailinMicRecorder").also { it.start() }
@@ -94,31 +79,28 @@ class MicRecorder(
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.MIC
         )
-        repeat(3) { attempt ->
-            for (source in sources) {
-                val candidate = runCatching {
-                    AudioRecord(
-                        source,
-                        CailinConstants.MIC_SAMPLE_RATE,
-                        AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        bufferSize
-                    )
-                }.getOrNull() ?: continue
+        for (source in sources) {
+            val candidate = runCatching {
+                AudioRecord(
+                    source,
+                    CailinConstants.MIC_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+            }.getOrNull() ?: continue
 
-                if (candidate.state != AudioRecord.STATE_INITIALIZED) {
-                    candidate.release()
-                    continue
-                }
-
-                runCatching { candidate.startRecording() }
-                if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    return candidate
-                }
-                runCatching { candidate.stop() }
+            if (candidate.state != AudioRecord.STATE_INITIALIZED) {
                 candidate.release()
+                continue
             }
-            if (attempt < 2) runCatching { Thread.sleep(60L) }
+
+            runCatching { candidate.startRecording() }
+            if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                return candidate
+            }
+            runCatching { candidate.stop() }
+            candidate.release()
         }
         return null
     }
@@ -132,11 +114,6 @@ class MicRecorder(
         if (NoiseSuppressor.isAvailable()) {
             ns = runCatching {
                 NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-            }.getOrNull()
-        }
-        if (AutomaticGainControl.isAvailable()) {
-            agc = runCatching {
-                AutomaticGainControl.create(sessionId)?.apply { enabled = true }
             }.getOrNull()
         }
     }
@@ -163,21 +140,13 @@ class MicRecorder(
         val t = worker
         worker = null
         if (t != null && t !== Thread.currentThread()) {
-            runCatching { t.join(800) }
+            runCatching { t.join(500) }
         }
-        releaseAudioOnce(record)
-        onAudioLevel(0f)
-    }
-
-    private fun releaseAudioOnce(record: AudioRecord?) {
-        if (!released.compareAndSet(false, true)) return
         runCatching { aec?.release() }
         runCatching { ns?.release() }
-        runCatching { agc?.release() }
         aec = null
         ns = null
-        agc = null
-        runCatching { record?.stop() }
         runCatching { record?.release() }
+        onAudioLevel(0f)
     }
 }

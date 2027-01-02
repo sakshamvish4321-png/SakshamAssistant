@@ -13,11 +13,7 @@ object ChimePlayer {
 
     private const val SAMPLE_RATE = 24_000
 
-    @Volatile
-    var suppressedForCall: Boolean = false
-
     fun playConnectChime() {
-        if (suppressedForCall) return
         Thread({
             val samples = buildTwoToneSamples()
             val attrs = AudioAttributes.Builder()
@@ -41,7 +37,7 @@ object ChimePlayer {
             runCatching {
                 track.write(samples, 0, samples.size)
                 track.play()
-                Thread.sleep(130)
+                Thread.sleep(220)
                 track.stop()
             }
             runCatching { track.release() }
@@ -49,9 +45,9 @@ object ChimePlayer {
     }
 
     private fun buildTwoToneSamples(): ShortArray {
-        val tone1Samples = (SAMPLE_RATE * 0.042).toInt()
-        val gapSamples = (SAMPLE_RATE * 0.012).toInt()
-        val tone2Samples = (SAMPLE_RATE * 0.056).toInt()
+        val tone1Samples = (SAMPLE_RATE * 0.075).toInt()
+        val gapSamples = (SAMPLE_RATE * 0.02).toInt()
+        val tone2Samples = (SAMPLE_RATE * 0.095).toInt()
         val out = ShortArray(tone1Samples + gapSamples + tone2Samples)
 
         writeTone(out, 0, tone1Samples, 520.0, 0.14)

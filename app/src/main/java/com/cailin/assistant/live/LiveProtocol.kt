@@ -16,8 +16,6 @@ data class FunctionCallPayload(
 sealed class LiveEvent {
     data object SetupComplete : LiveEvent()
     data class AudioChunk(val pcmBytes: ByteArray) : LiveEvent()
-    data class InputTranscript(val text: String) : LiveEvent()
-    data class OutputTranscript(val text: String) : LiveEvent()
     data object Interrupted : LiveEvent()
     data object TurnComplete : LiveEvent()
     data class ToolCall(val calls: List<FunctionCallPayload>) : LiveEvent()
@@ -34,15 +32,11 @@ object LiveProtocol {
     fun buildSetupPayload(
         voiceName: String,
         systemInstruction: String,
-        includeTools: Boolean = true,
-        includeOutputTranscription: Boolean = false,
-        modelId: String = CailinConstants.DEFAULT_GEMINI_LIVE_MODEL,
-        silenceDurationMs: Int = 320
+        includeTools: Boolean = true
     ): String {
         val root = JsonObject()
-        val resolvedModel = CailinConstants.normalizeGeminiLiveModel(modelId)
         val setup = JsonObject().apply {
-            addProperty("model", resolvedModel)
+            addProperty("model", CailinConstants.MODEL_ID)
 
             val genConfig = JsonObject().apply {
                 add("responseModalities", JsonArray().apply { add("AUDIO") })
@@ -67,14 +61,11 @@ object LiveProtocol {
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", JsonObject().apply {
                     addProperty("disabled", false)
-                    addProperty("silenceDurationMs", silenceDurationMs.coerceIn(150, 1200))
+                    addProperty("silenceDurationMs", 600)
                 })
             })
 
             add("inputAudioTranscription", JsonObject())
-            if (includeOutputTranscription) {
-                add("outputAudioTranscription", JsonObject())
-            }
 
             if (includeTools) {
                 add("tools", ToolSchemas.buildToolsArray())
@@ -86,20 +77,15 @@ object LiveProtocol {
 
     fun buildAudioChunk(pcmBytes: ByteArray): String {
         val encoded = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
-        return buildAudioChunkFromBase64(encoded)
-    }
-
-    /**
-     * Zero-JsonObject allocation fast path for 20 ms streaming PCM chunks (50 Hz).
-     */
-    fun buildAudioChunkFromBase64(encodedBase64: String): String {
-        val prefix = "{\"realtimeInput\":{\"audio\":{\"mimeType\":\"audio/pcm;rate=${CailinConstants.MIC_SAMPLE_RATE}\",\"data\":\""
-        val suffix = "\"}}}"
-        return StringBuilder(prefix.length + encodedBase64.length + suffix.length)
-            .append(prefix)
-            .append(encodedBase64)
-            .append(suffix)
-            .toString()
+        val audio = JsonObject().apply {
+            addProperty("mimeType", "audio/pcm;rate=${CailinConstants.MIC_SAMPLE_RATE}")
+            addProperty("data", encoded)
+        }
+        return JsonObject().apply {
+            add("realtimeInput", JsonObject().apply {
+                add("audio", audio)
+            })
+        }.toString()
     }
 
     fun buildUserTextTurn(text: String): String {
@@ -174,14 +160,6 @@ object LiveProtocol {
             val server = root.getAsJsonObject("serverContent")
             if (server.get("interrupted")?.asBoolean == true) {
                 events.add(LiveEvent.Interrupted)
-            }
-            val inTx = server.getAsJsonObject("inputTranscription")?.get("text")?.asString?.trim().orEmpty()
-            if (inTx.isNotEmpty()) {
-                events.add(LiveEvent.InputTranscript(inTx))
-            }
-            val outTx = server.getAsJsonObject("outputTranscription")?.get("text")?.asString?.trim().orEmpty()
-            if (outTx.isNotEmpty()) {
-                events.add(LiveEvent.OutputTranscript(outTx))
             }
             val modelTurn = server.get("modelTurn")
             if (modelTurn != null && modelTurn.isJsonObject) {

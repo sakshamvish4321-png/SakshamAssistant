@@ -19,7 +19,6 @@ import com.cailin.assistant.MainActivity
 import com.cailin.assistant.R
 import com.cailin.assistant.data.DiagnosticLogger
 import com.cailin.assistant.data.EncryptedVault
-import com.cailin.assistant.data.LlmProviderStore
 import java.util.concurrent.TimeUnit
 
 /**
@@ -36,9 +35,7 @@ class UpdateCheckWorker(
         val settings = store.currentSettings()
         if (!settings.autoCheckEnabled) return Result.success()
 
-        val token = store.getGithubToken().ifBlank {
-            LlmProviderStore(vault).getGitHubToken()
-        }
+        val token = store.getGithubToken()
         val installed = VersionManager.getInstalledInfo(applicationContext)
         val outcome = UpdateChecker.checkForUpdate(
             installedVersionCode = installed.versionCode,

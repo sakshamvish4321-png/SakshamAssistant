@@ -10,7 +10,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 private class AudioChunk(val generation: Int, val pcm: ByteArray)
@@ -21,15 +20,13 @@ private class AudioChunk(val generation: Int, val pcm: ByteArray)
  */
 class PcmPlayer(
     private val onAudioLevel: (Float) -> Unit,
-    private val onSpeakingChanged: (Boolean) -> Unit,
-    private val usage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION
+    private val onSpeakingChanged: (Boolean) -> Unit
 ) {
     private val queue = LinkedBlockingQueue<AudioChunk>()
     private val generation = AtomicInteger(0)
     private val running = AtomicBoolean(false)
     private val lastPlaybackMs = AtomicLong(0L)
     private val speaking = AtomicBoolean(false)
-    private var lastReportedLevel = -1f
 
     private var track: AudioTrack? = null
     private var worker: Thread? = null
@@ -44,7 +41,7 @@ class PcmPlayer(
         ).coerceAtLeast(4800)
 
         val attrs = AudioAttributes.Builder()
-            .setUsage(usage)
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -57,7 +54,7 @@ class PcmPlayer(
         val audioTrack = AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(minBuf)
+            .setBufferSizeInBytes(minBuf * 2)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
@@ -68,9 +65,9 @@ class PcmPlayer(
         worker = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             while (running.get()) {
-                val chunk = queue.poll(25, TimeUnit.MILLISECONDS)
+                val chunk = queue.poll(80, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
-                    if (speaking.get() && System.currentTimeMillis() - lastPlaybackMs.get() > 150L) {
+                    if (speaking.get() && System.currentTimeMillis() - lastPlaybackMs.get() > 260L) {
                         speaking.set(false)
                         onAudioLevel(0f)
                         onSpeakingChanged(false)
@@ -83,11 +80,7 @@ class PcmPlayer(
                     onSpeakingChanged(true)
                 }
                 lastPlaybackMs.set(System.currentTimeMillis())
-                val level = computeLevel(chunk.pcm)
-                if (abs(level - lastReportedLevel) >= 0.015f || (level == 0f && lastReportedLevel != 0f)) {
-                    lastReportedLevel = level
-                    onAudioLevel(level)
-                }
+                onAudioLevel(computeLevel(chunk.pcm))
 
                 val activeTrack = track ?: continue
                 if (chunk.generation == generation.get()) {

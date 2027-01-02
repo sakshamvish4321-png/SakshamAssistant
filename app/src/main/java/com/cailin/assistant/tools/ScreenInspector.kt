@@ -9,7 +9,6 @@ import com.google.gson.JsonObject
 import com.cailin.assistant.data.CailinConstants
 import com.cailin.assistant.service.CailinAccessibilityService
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 
 data class ScreenElement(
     val number: Int,
@@ -27,34 +26,6 @@ data class ScreenElement(
     val nodePath: List<Int>,
     val windowId: Int = -1
 )
-
-data class LiveScreenReading(
-    val ok: Boolean,
-    val packageName: String,
-    val appName: String,
-    val title: String,
-    val fullText: String,
-    val lineCount: Int,
-    val scrollableUp: Boolean,
-    val scrollableDown: Boolean,
-    val usedOcrFallback: Boolean,
-    val elapsedMs: Long,
-    val error: String = ""
-) {
-    fun toJson(): JsonObject = JsonObject().apply {
-        addProperty("ok", ok)
-        addProperty("app", appName)
-        addProperty("package", packageName)
-        addProperty("title", title)
-        addProperty("line_count", lineCount)
-        addProperty("scrollable_up", scrollableUp)
-        addProperty("scrollable_down", scrollableDown)
-        addProperty("ocr_fallback", usedOcrFallback)
-        addProperty("elapsed_ms", elapsedMs)
-        if (error.isNotEmpty()) addProperty("error", error)
-        addProperty("content", fullText)
-    }
-}
 
 data class ScreenSnapshot(
     val signature: String,
@@ -95,22 +66,19 @@ data class ScreenSnapshot(
 
 /**
  * Walks active Accessibility windows on CailinAccessibilityService's HandlerThread,
- * computes SHA-256 screen signatures, settles UI transitions after actions, and provides
- * ultra-fast live full-text screen reading with automatic ML Kit OCR fallback.
+ * computes SHA-256 screen signatures, and settles UI transitions after actions.
  */
 class ScreenInspector(private val context: Context) {
 
     @Volatile
     private var lastSnapshot: ScreenSnapshot? = null
-    private val appLabelCache = ConcurrentHashMap<String, String>()
-
-    fun currentSnapshot(): ScreenSnapshot? = lastSnapshot
 
     fun inspectNow(): ScreenSnapshot? {
         val service = CailinAccessibilityService.instance ?: return null
         var snap = service.runOnWorkerBlocking { captureOnWorker(service) }
         if (snap == null || (snap.elements.isEmpty() && snap.packageName == "unknown")) {
-            runCatching { Thread.sleep(100) }
+            // Brief retry for transient window transitions on Android.
+            runCatching { Thread.sleep(140) }
             val retry = service.runOnWorkerBlocking { captureOnWorker(service) }
             if (retry != null && (snap == null || retry.elements.isNotEmpty() || retry.packageName != "unknown")) {
                 snap = retry
@@ -120,213 +88,29 @@ class ScreenInspector(private val context: Context) {
         return snap
     }
 
-    /**
-     * Live, fast screen reader that extracts non-truncated visible text in top-to-bottom order
-     * (skipping Cailin's own floating overlay) and falls back to ML Kit OCR when needed.
-     */
-    fun readScreenFast(
-        mode: String = "summary",
-        allowOcrFallback: Boolean = true
-    ): LiveScreenReading {
-        val startMs = System.currentTimeMillis()
-        val service = CailinAccessibilityService.instance ?: return LiveScreenReading(
-            ok = false,
-            packageName = "",
-            appName = "",
-            title = "",
-            fullText = "",
-            lineCount = 0,
-            scrollableUp = false,
-            scrollableDown = false,
-            usedOcrFallback = false,
-            elapsedMs = 0L,
-            error = "accessibility_off"
-        )
-
-        val forceOcr = mode.equals("ocr", ignoreCase = true)
-        val treeReading = service.runOnWorkerBlocking(2_000L) {
-            captureReadableTextOnWorker(service, maxChars = if (mode == "full") 4_500 else 2_600)
-        }
-
-        val pkg = treeReading?.packageName.orEmpty().ifBlank { service.foregroundPackage }
-        if (BlockedApps.isBlockedPackage(pkg)) {
-            return LiveScreenReading(
-                ok = false,
-                packageName = pkg,
-                appName = resolveAppLabel(pkg),
-                title = "",
-                fullText = "",
-                lineCount = 0,
-                scrollableUp = false,
-                scrollableDown = false,
-                usedOcrFallback = false,
-                elapsedMs = System.currentTimeMillis() - startMs,
-                error = "blocked_app"
-            )
-        }
-
-        val rawLines = treeReading?.lines.orEmpty()
-        val combinedTreeText = formatReadableLines(rawLines)
-        val needsOcr = forceOcr || (allowOcrFallback && combinedTreeText.length < 24)
-
-        var ocrText = ""
-        if (needsOcr) {
-            ocrText = service.captureScreenshotOcrBlocking(1_600L)
-        }
-
-        val finalContent = when {
-            forceOcr && ocrText.isNotBlank() -> ocrText
-            combinedTreeText.isNotBlank() && ocrText.isNotBlank() -> "$combinedTreeText\n[OCR]\n$ocrText"
-            combinedTreeText.isNotBlank() -> combinedTreeText
-            ocrText.isNotBlank() -> ocrText
-            else -> "(No readable text detected on screen)"
-        }
-
-        val elapsed = System.currentTimeMillis() - startMs
-        return LiveScreenReading(
-            ok = true,
-            packageName = pkg.ifBlank { "unknown" },
-            appName = if (pkg.isBlank() || pkg == "unknown") "Screen" else resolveAppLabel(pkg),
-            title = treeReading?.title.orEmpty(),
-            fullText = finalContent,
-            lineCount = rawLines.size,
-            scrollableUp = treeReading?.scrollUp ?: false,
-            scrollableDown = treeReading?.scrollDown ?: false,
-            usedOcrFallback = ocrText.isNotBlank(),
-            elapsedMs = elapsed
-        )
-    }
-
-    private data class TreeReadResult(
-        val packageName: String,
-        val title: String,
-        val lines: List<String>,
-        val scrollUp: Boolean,
-        val scrollDown: Boolean
-    )
-
-    private fun captureReadableTextOnWorker(
-        service: CailinAccessibilityService,
-        maxChars: Int
-    ): TreeReadResult {
-        val activeRoot = service.findActiveRoot(preferNonSelf = true)
-        runCatching { activeRoot?.refresh() }
-        val pkg = runCatching { activeRoot?.packageName?.toString() }.getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: service.foregroundPackage.ifEmpty { "unknown" }
-
-        val dm = context.resources.displayMetrics
-        val screenH = dm.heightPixels.coerceAtLeast(1)
-        val collected = mutableListOf<String>()
-        val seenNorm = HashSet<String>(128)
-        var totalChars = 0
-        var title = ""
-        var scrollUp = false
-        var scrollDown = false
-        var visited = 0
-
-        fun addLine(raw: String, topPx: Int) {
-            if (totalChars >= maxChars || collected.size >= MAX_READ_LINES) return
-            val clean = raw.replace(WHITESPACE_REGEX, " ").trim().take(500)
-            if (clean.isEmpty()) return
-            if (title.isEmpty() && topPx < screenH / 5) {
-                title = clean.take(80)
-            }
-            val key = clean.lowercase()
-            if (seenNorm.add(key)) {
-                collected.add(clean)
-                totalChars += clean.length + 1
-            }
-        }
-
-        fun walkReadable(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > MAX_TREE_DEPTH) return
-            if (totalChars >= maxChars || collected.size >= MAX_READ_LINES) return
-            if (++visited > MAX_READ_NODES) return
-
-            if (!runCatching { node.isVisibleToUser }.getOrDefault(false)) return
-            if (runCatching { node.isPassword }.getOrDefault(false)) return
-
-            if (runCatching { node.isScrollable }.getOrDefault(false)) {
-                val actions = runCatching { node.actionList }.getOrNull().orEmpty()
-                if (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) scrollUp = true
-                if (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }) scrollDown = true
-            }
-
-            val rect = Rect()
-            runCatching { node.getBoundsInScreen(rect) }
-            if (rect.width() > 0 && rect.height() > 0) {
-                val rawText = runCatching { node.text?.toString() }.getOrNull().orEmpty()
-                val rawDesc = runCatching { node.contentDescription?.toString() }.getOrNull().orEmpty()
-                val rawHint = runCatching { node.hintText?.toString() }.getOrNull().orEmpty()
-                val text = rawText.ifBlank { rawDesc.ifBlank { rawHint } }
-                if (text.isNotBlank()) {
-                    addLine(text, rect.top)
-                }
-            }
-
-            val childCount = runCatching { node.childCount }.getOrDefault(0)
-            for (i in 0 until childCount) {
-                if (totalChars >= maxChars || collected.size >= MAX_READ_LINES) break
-                if (visited > MAX_READ_NODES) break
-                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-                walkReadable(child, depth + 1)
-            }
-        }
-
-        walkReadable(activeRoot, 0)
-
-        val activeWinId = runCatching { activeRoot?.windowId }.getOrDefault(-1) ?: -1
-        val allWindows = runCatching { service.windows }.getOrNull().orEmpty()
-        for (win in allWindows) {
-            if (totalChars >= maxChars || visited > MAX_READ_NODES) break
-            if (win.id == activeWinId) continue
-            if (win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
-                win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
-                win.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER
-            ) continue
-            val winRoot = runCatching { win.root }.getOrNull() ?: continue
-            val winPkg = runCatching { winRoot.packageName?.toString() }.getOrNull().orEmpty()
-            // Skip Cailin's own floating wake overlay so we read the app underneath cleanly.
-            if (winPkg == context.packageName && pkg != context.packageName) continue
-            if (win.isActive || win.isFocused || win.type == AccessibilityWindowInfo.TYPE_SYSTEM) {
-                walkReadable(winRoot, 0)
-            }
-        }
-
-        return TreeReadResult(
-            packageName = pkg,
-            title = title,
-            lines = collected,
-            scrollUp = scrollUp,
-            scrollDown = scrollDown
-        )
-    }
-
     fun waitForSettle(previousSignature: String?): Pair<ScreenSnapshot?, Boolean> {
         val service = CailinAccessibilityService.instance ?: return null to false
-        runCatching { Thread.sleep(90) }
+        // Initial pause after action so animations begin before polling.
+        runCatching { Thread.sleep(280) }
 
         val startMs = System.currentTimeMillis()
         var stableSinceMs = 0L
         var lastSeenSig = ""
         var latestSnap: ScreenSnapshot? = null
 
-        while (System.currentTimeMillis() - startMs < 950L) {
-            val recentUiEventMs = CailinAccessibilityService.uiChangeEvents.value.timestampMs
+        while (System.currentTimeMillis() - startMs < 1_500L) {
             val snap = service.runOnWorkerBlocking { captureOnWorker(service) }
             if (snap != null) {
                 latestSnap = snap
-                val uiSettling = (System.currentTimeMillis() - recentUiEventMs) < 85L
-                if (snap.signature == lastSeenSig && !snap.loading && !uiSettling) {
+                if (snap.signature == lastSeenSig && !snap.loading) {
                     if (stableSinceMs == 0L) stableSinceMs = System.currentTimeMillis()
-                    if (System.currentTimeMillis() - stableSinceMs >= 110L) break
+                    if (System.currentTimeMillis() - stableSinceMs >= 220L) break
                 } else {
                     lastSeenSig = snap.signature
                     stableSinceMs = System.currentTimeMillis()
                 }
             }
-            runCatching { Thread.sleep(55) }
+            runCatching { Thread.sleep(100) }
         }
 
         val resolved = latestSnap ?: inspectNow() ?: lastSnapshot
@@ -380,8 +164,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     private fun captureOnWorker(service: CailinAccessibilityService): ScreenSnapshot {
-        val activeRoot = service.findActiveRoot(preferNonSelf = true)
-        runCatching { activeRoot?.refresh() }
+        val activeRoot = service.findActiveRoot()
         val pkg = runCatching { activeRoot?.packageName?.toString() }.getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: service.foregroundPackage.ifEmpty { "unknown" }
@@ -498,6 +281,8 @@ class ScreenInspector(private val context: Context) {
         val activeWinId = runCatching { activeRoot?.windowId }.getOrDefault(-1) ?: -1
         walkWindow(activeRoot, activeWinId)
 
+        // Include visible overlay/dialog/system windows (e.g., permission dialogs, Quick Settings)
+        // when the primary active window has few elements or is missing system dialogs.
         val allWindows = runCatching { service.windows }.getOrNull().orEmpty()
         for (win in allWindows) {
             if (elements.size >= CailinConstants.MAX_SCREEN_ELEMENTS) break
@@ -585,36 +370,16 @@ class ScreenInspector(private val context: Context) {
     }
 
     private fun cleanLabel(raw: String): String =
-        raw.replace(WHITESPACE_REGEX, " ").trim().take(60)
+        raw.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(60)
 
-    private fun resolveAppLabel(pkg: String): String =
-        appLabelCache.getOrPut(pkg) {
-            runCatching {
-                val pm = context.packageManager
-                val info = pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA)
-                pm.getApplicationLabel(info).toString()
-            }.getOrDefault(pkg)
-        }
+    private fun resolveAppLabel(pkg: String): String = runCatching {
+        val pm = context.packageManager
+        val info = pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA)
+        pm.getApplicationLabel(info).toString()
+    }.getOrDefault(pkg)
 
-    companion object {
-        private const val MAX_TREE_DEPTH = 34
-        private const val MAX_VISITED_NODES = 1_100
-        private const val MAX_READ_NODES = 1_800
-        private const val MAX_READ_LINES = 140
-        private val WHITESPACE_REGEX = Regex("[\\r\\n\\t]+")
-
-        fun formatReadableLines(lines: List<String>): String {
-            if (lines.isEmpty()) return ""
-            val seen = HashSet<String>(lines.size)
-            val out = mutableListOf<String>()
-            for (line in lines) {
-                val clean = line.replace(WHITESPACE_REGEX, " ").trim()
-                if (clean.isEmpty()) continue
-                if (seen.add(clean.lowercase())) {
-                    out.add(clean)
-                }
-            }
-            return out.joinToString("\n")
-        }
+    private companion object {
+        const val MAX_TREE_DEPTH = 32
+        const val MAX_VISITED_NODES = 650
     }
 }

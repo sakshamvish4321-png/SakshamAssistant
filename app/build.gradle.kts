@@ -12,8 +12,8 @@ android {
         applicationId = "com.cailin.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "6.6.0"
+        versionCode = 17
+        versionName = "6.7.0"
     }
 
     val keystorePath = System.getenv("CAILIN_KEYSTORE_PATH")
@@ -92,12 +92,6 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
-
-    implementation("androidx.camera:camera-core:1.4.0")
-    implementation("androidx.camera:camera-camera2:1.4.0")
-    implementation("androidx.camera:camera-lifecycle:1.4.0")
-    implementation("androidx.camera:camera-view:1.4.0")
-    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")

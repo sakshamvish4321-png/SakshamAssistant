@@ -26,7 +26,6 @@ class VoicePreviewPlayer(
     fun preview(
         apiKey: String,
         voiceName: String,
-        modelId: String = com.cailin.assistant.data.CailinConstants.DEFAULT_GEMINI_LIVE_MODEL,
         onError: (String) -> Unit
     ) {
         stop()
@@ -70,8 +69,7 @@ class VoicePreviewPlayer(
                 val setupJson = LiveProtocol.buildSetupPayload(
                     voiceName = voiceName,
                     systemInstruction = "You are Cailin. Speak naturally and follow the exact instruction.",
-                    includeTools = false,
-                    modelId = modelId
+                    includeTools = false
                 )
                 client.connect(apiKey, setupJson)
 

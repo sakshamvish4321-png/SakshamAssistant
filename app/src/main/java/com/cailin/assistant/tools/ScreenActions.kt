@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import com.google.gson.JsonObject
 import com.cailin.assistant.data.SecurityStore
-import com.cailin.assistant.service.AccessibilityStateManager
 import com.cailin.assistant.service.CailinAccessibilityService
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -19,8 +18,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Executes Accessibility screen actions (inspect, tap, type_text, scroll, swipe, press_key, wait)
- * with pre-action blocked-app checks, automation-pause checks, duplicate-instance guard,
- * stale/label checks, reliable gesture completion, and post-action settling.
+ * with pre-action blocked-app checks, stale/label checks, reliable gesture completion,
+ * and post-action settling.
  */
 class ScreenActions(
     private val context: Context,
@@ -29,16 +28,8 @@ class ScreenActions(
 ) {
 
     private fun requireConnectedService(): Pair<CailinAccessibilityService?, JsonObject?> {
-        val stateMgr = AccessibilityStateManager.get(context)
-        if (stateMgr.controlState.value.automationPaused) {
-            return null to errorResult(
-                "automation_paused",
-                "UI automation is paused. Tap Resume Assistant to allow screen control."
-            )
-        }
         val service = CailinAccessibilityService.instance
         if (service != null) return service to null
-        stateMgr.refreshAccessibilityStatus("screen_actions")
         val err = if (CailinAccessibilityService.isConfiguredInSettings(context)) {
             errorResult(
                 "accessibility_reconnecting",
@@ -53,18 +44,6 @@ class ScreenActions(
         return null to err
     }
 
-    private inline fun withAutomationSlot(block: () -> JsonObject): JsonObject {
-        val stateMgr = AccessibilityStateManager.get(context)
-        if (!stateMgr.tryAcquireAutomationSlot()) {
-            return errorResult("automation_busy", "Another UI automation step is already in progress.")
-        }
-        return try {
-            block()
-        } finally {
-            stateMgr.releaseAutomationSlot()
-        }
-    }
-
     fun inspectScreen(): JsonObject {
         val (_, connErr) = requireConnectedService()
         if (connErr != null) return connErr
@@ -76,46 +55,30 @@ class ScreenActions(
         return snap.toJson(screenChanged = false)
     }
 
-    fun readScreen(mode: String = "summary"): JsonObject {
-        val (_, connErr) = requireConnectedService()
-        if (connErr != null) return connErr
-
-        val reading = inspector.readScreenFast(mode = mode, allowOcrFallback = true)
-        if (!reading.ok) {
-            return when (reading.error) {
-                "blocked_app" -> errorResult("blocked_app", "Tell the user to read banking/payment/auth apps themselves.")
-                "accessibility_off" -> errorResult("accessibility_off", "Turn on Cailin in Accessibility settings to read the screen.")
-                else -> errorResult("read_failed", "Could not read screen right now.")
-            }
-        }
-        return reading.toJson()
-    }
-
     fun tap(
         number: Int,
         label: String,
         mode: String,
         userConfirmed: Boolean
-    ): JsonObject = withAutomationSlot {
+    ): JsonObject {
         val (service, connErr) = requireConnectedService()
-        if (service == null) return@withAutomationSlot connErr!!
+        if (service == null) return connErr!!
+
+        val pre = inspector.inspectNow() ?: return errorResult("stale_screen", "Look again.")
+        if (BlockedApps.isBlockedPackage(pre.packageName)) {
+            return errorResult("blocked_app", "Tell the user to handle banking/payment/auth apps themselves.")
+        }
 
         val (element, err) = inspector.resolveElement(number, label)
         if (element == null) {
-            return@withAutomationSlot errorResult(err ?: "stale_screen", "Call inspect_screen and try again.")
-        }
-
-        val pre = inspector.currentSnapshot()
-            ?: return@withAutomationSlot errorResult("stale_screen", "Look again.")
-        if (BlockedApps.isBlockedPackage(pre.packageName)) {
-            return@withAutomationSlot errorResult("blocked_app", "Tell the user to handle banking/payment/auth apps themselves.")
+            return errorResult(err ?: "stale_screen", "Call inspect_screen and try again.")
         }
 
         if (securityStore.current().confirmRiskyTaps &&
             BlockedApps.isRiskyTapLabel(element.label) &&
             !userConfirmed
         ) {
-            return@withAutomationSlot errorResult(
+            return errorResult(
                 "needs_confirmation",
                 "Ask the user to confirm '${element.label}' before passing user_confirmed=true."
             )
@@ -130,25 +93,21 @@ class ScreenActions(
 
         val performed = service.runOnWorkerBlocking {
             val node = inspector.findNodeByPath(service, element.nodePath, element.windowId)
-            runCatching { node?.refresh() }
             val ok = runCatching { node?.performAction(actionId) ?: false }.getOrDefault(false)
             if (ok) {
                 true
             } else {
-                // Fallback tap at element center via gesture, retrying once if animating.
-                dispatchTapGesture(service, element.bounds.exactCenterX(), element.bounds.exactCenterY()) || run {
-                    runCatching { Thread.sleep(120) }
-                    dispatchTapGesture(service, element.bounds.exactCenterX(), element.bounds.exactCenterY())
-                }
+                // Fallback tap at element center via gesture.
+                dispatchTapGesture(service, element.bounds.exactCenterX(), element.bounds.exactCenterY())
             }
         } ?: false
 
         if (!performed) {
-            return@withAutomationSlot errorResult("action_failed", "Tap could not be dispatched.")
+            return errorResult("action_failed", "Tap could not be dispatched.")
         }
 
         val (after, changed) = inspector.waitForSettle(beforeSig)
-        after?.toJson(changed) ?: errorResult("inspect_failed", "Could not read updated screen.")
+        return after?.toJson(changed) ?: errorResult("inspect_failed", "Could not read updated screen.")
     }
 
     fun typeText(
@@ -156,37 +115,28 @@ class ScreenActions(
         label: String,
         text: String,
         submit: Boolean,
-        clearFirst: Boolean,
-        userConfirmed: Boolean = false
-    ): JsonObject = withAutomationSlot {
+        clearFirst: Boolean
+    ): JsonObject {
         val (service, connErr) = requireConnectedService()
-        if (service == null) return@withAutomationSlot connErr!!
+        if (service == null) return connErr!!
+
+        val pre = inspector.inspectNow() ?: return errorResult("stale_screen", "Look again.")
+        if (BlockedApps.isBlockedPackage(pre.packageName)) {
+            return errorResult("blocked_app", "Tell the user to handle this app themselves.")
+        }
 
         val (element, err) = inspector.resolveElement(number, label)
         if (element == null) {
-            return@withAutomationSlot errorResult(err ?: "stale_screen", "Call inspect_screen and try again.")
-        }
-
-        val pre = inspector.currentSnapshot()
-            ?: return@withAutomationSlot errorResult("stale_screen", "Look again.")
-        if (BlockedApps.isBlockedPackage(pre.packageName)) {
-            return@withAutomationSlot errorResult("blocked_app", "Tell the user to handle this app themselves.")
+            return errorResult(err ?: "stale_screen", "Call inspect_screen and try again.")
         }
 
         if (element.isPassword ||
             BlockedApps.isSensitiveLabel(element.label) ||
             BlockedApps.containsLuhnCardNumber(text)
         ) {
-            return@withAutomationSlot errorResult(
+            return errorResult(
                 "blocked_text",
                 "Never type passwords, PINs, CVVs, or card numbers. Ask the user to enter it."
-            )
-        }
-
-        if (submit && securityStore.current().confirmRiskyTaps && !userConfirmed) {
-            return@withAutomationSlot errorResult(
-                "needs_confirmation",
-                "Confirm submitting form input into '${element.label}' before passing user_confirmed=true."
             )
         }
 
@@ -194,7 +144,6 @@ class ScreenActions(
         val ok = service.runOnWorkerBlocking {
             val node = inspector.findNodeByPath(service, element.nodePath, element.windowId)
                 ?: return@runOnWorkerBlocking false
-            runCatching { node.refresh() }
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
 
@@ -219,11 +168,11 @@ class ScreenActions(
         } ?: false
 
         if (!ok) {
-            return@withAutomationSlot errorResult("type_failed", "Could not type into that field.")
+            return errorResult("type_failed", "Could not type into that field.")
         }
 
         val (after, changed) = inspector.waitForSettle(beforeSig)
-        after?.toJson(changed) ?: errorResult("inspect_failed", "Could not read updated screen.")
+        return after?.toJson(changed) ?: errorResult("inspect_failed", "Could not read updated screen.")
     }
 
     private fun pasteViaClipboard(node: AccessibilityNodeInfo, text: String): Boolean {
